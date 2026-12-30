@@ -2,15 +2,15 @@
 
 Move photos, files, text and links between a Windows PC and an iPhone or iPad. No account, no cable, and nothing to install on the phone.
 
-![Ferry on a PC](docs/screenshot.png)
-
 ## Download
 
-1. Open [the latest release](https://github.com/taylorweeks/ferry/releases/latest) and download **Ferry.exe**.
+1. **[Download Ferry.exe](https://github.com/taylorweeks/ferry/raw/main/Ferry.exe)** (10 MB). If the link says "not found", sign in to GitHub first.
 2. Move it somewhere permanent, like Documents, then open it.
 3. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**.
 4. If Windows asks about network access, allow **private networks** only.
 5. Scan the code with your iPhone camera. Both devices need to be on the same Wi-Fi.
+
+![Ferry on a PC](docs/screenshot.png)
 
 ## What it does
 
