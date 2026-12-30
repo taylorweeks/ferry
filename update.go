@@ -213,6 +213,8 @@ func (a *App) restart() error {
 	switch {
 	case a.update != updateReady:
 		return errors.New("There's no new version to install yet.")
+	case a.phone.now != nil:
+		return errors.New("Stop showing your iPhone's screen first, then update.")
 	case a.tv.now.Status != "":
 		return errors.New("Stop showing your screen on the TV first, then update.")
 	case slices.ContainsFunc(a.out, func(it *Item) bool { return !it.Taken }):

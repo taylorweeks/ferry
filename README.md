@@ -20,7 +20,8 @@ It keeps itself up to date: a new version is fetched while it's open, and put in
 - Turns HEIC photos into JPGs, keeping the date and place
 - Walks you through setting up the iPhone Share menu and automatic photo saving
 - Shows your screen, with sound, on an Apple TV or a TV with AirPlay
-- Guides you to other free apps for showing an iPhone on the PC, real AirDrop, iMessage and using an iPad as a second screen
+- Shows the screen of an iPhone or iPad on the PC, with sound
+- Guides you to other free apps for real AirDrop, iMessage and using an iPad as a second screen
 
 ## Privacy
 
@@ -38,6 +39,12 @@ Open **Screen mirroring**, pick your TV, and type the code it shows the first ti
 
 If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 
+## Show your iPhone on the PC
+
+On your iPhone, open Control Center, tap **Screen Mirroring**, and choose the name of your PC. Its screen appears in a window. To stop, close the window or tap **Stop Mirroring** on the phone. You can turn this off under **Screen mirroring**; while it's on, anyone on your Wi-Fi can show their screen on the PC.
+
+If something goes wrong, `%APPDATA%\Ferry\ferry.log` says what happened.
+
 ## Build it yourself
 
 You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
@@ -46,4 +53,4 @@ Each push to `main` is built, tested and published by `.github/workflows/build.y
 
 ## Credits
 
-Screen mirroring is built on [doubletake](https://github.com/omarroth/doubletake) (LGPL-3.0-or-later). Its source and Ferry's changes to it are in `airplay`. Ferry also includes [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), [libheif-js](https://github.com/catdad-experiments/libheif-js) (LGPL-3.0) and the Go libraries in `go.mod`. Licenses are in `licenses`. Ferry isn't affiliated with Apple.
+Screen mirroring is built on [doubletake](https://github.com/omarroth/doubletake) (LGPL-3.0-or-later). Its source and Ferry's changes to it are in `airplay`. Its decoder for the iPhone's sound follows [FFmpeg](https://ffmpeg.org) (LGPL-2.1-or-later), and [UxPlay](https://github.com/FDH2/UxPlay) documents how iPhones talk to a TV. Ferry also includes [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), [libheif-js](https://github.com/catdad-experiments/libheif-js) (LGPL-3.0) and the Go libraries in `go.mod`. Licenses are in `licenses`. Ferry isn't affiliated with Apple.

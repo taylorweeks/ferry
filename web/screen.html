@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>iPhone</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#cfdfe3;font:17px "Segoe UI",system-ui,sans-serif;overflow:hidden}
+canvas{width:100%;height:100%;object-fit:contain;display:block}
+p{position:absolute;inset:0;margin:auto;height:fit-content;padding:0 24px;text-align:center}
+</style></head><body><canvas id="c" width="1" height="1"></canvas><p id="p">Waiting for the picture</p>
+<script>
+const c = document.getElementById('c'), draw = c.getContext('2d', { alpha: false, desynchronized: true }), p = document.getElementById('p');
+const hex = b => b.toString(16).padStart(2, '0');
+let decoder, time = 0, seen = 0;
+const say = t => { p.textContent = t; p.hidden = !t };
+
+function show(frame) {
+  const w = frame.displayWidth, h = frame.displayHeight;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
+  draw.drawImage(frame, 0, 0, w, h);
+  frame.close();
+  if (!seen++) say('');
+}
+
+// A picture that can stand alone has a part of kind 5.
+function isKey(b) {
+  for (let i = 0; i + 4 < b.length;) {
+    if ((b[i + 4] & 31) === 5) return true;
+    i += 4 + ((b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0);
+  }
+  return false;
+}
+
+async function settings(b) {
+  if (decoder?.state === 'configured') await decoder.flush().catch(() => {});
+  if (!decoder || decoder.state === 'closed') decoder = new VideoDecoder({ output: show, error: e => say(`This PC couldn't decode the picture. ${e.message}`) });
+  const description = b.slice(4);
+  decoder.configure({ codec: 'avc1.' + hex(description[1]) + hex(description[2]) + hex(description[3]), description, optimizeForLatency: true });
+}
+
+async function* parts(stream) {
+  const r = stream.getReader();
+  let held = new Uint8Array(0);
+  for (;;) {
+    while (held.length >= 5) {
+      const size = 5 + ((held[1] << 24 | held[2] << 16 | held[3] << 8 | held[4]) >>> 0);
+      if (held.length < size) break;
+      yield [held[0], held.subarray(5, size)];
+      held = held.subarray(size);
+    }
+    const { done, value } = await r.read();
+    if (done) return;
+    const more = new Uint8Array(held.length + value.length);
+    more.set(held); more.set(value, held.length);
+    held = more;
+  }
+}
+
+(async () => {
+  if (!window.VideoDecoder) return say('This version of Windows can\'t show the picture. Update Microsoft Edge and try again.');
+  const r = await fetch('/screen/data');
+  if (!r.ok) return say(await r.text());
+  navigator.wakeLock?.request('screen').catch(() => {});
+  for await (const [kind, b] of parts(r.body)) {
+    if (kind === 1) await settings(b);
+    else if (decoder?.state === 'configured') decoder.decode(new EncodedVideoChunk({ type: isKey(b) ? 'key' : 'delta', timestamp: time += 16667, data: b }));
+  }
+  say('The iPhone stopped showing its screen.');
+})();
+</script></body></html>

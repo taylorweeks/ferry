@@ -19,7 +19,6 @@ type Tool struct {
 }
 
 var tools = []Tool{
-	{ID: "airplay", match: "rustplay", site: "https://github.com/alvarilloo/rustplay/releases"},
 	{ID: "airdrop", match: "nekodrop", site: "https://github.com/zheznanohana/nekodrop/releases/latest"},
 	{ID: "ipad", match: "spacedesk", site: "https://www.spacedesk.net"},
 	{ID: "messages", Installed: true},

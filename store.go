@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ferry/airplay"
 )
 
 type Config struct {
@@ -40,13 +42,14 @@ type Settings struct {
 	TVSound   bool   `json:"tvSound"`
 	TVSmooth  bool   `json:"tvSmooth"`
 	TVCard    bool   `json:"tvCard"`
+	Screens   bool   `json:"screens"` // iPhones can show their screen here
 }
 
 // toggle finds the switch that the window calls name.
 func (s *Settings) toggle(name string) *bool {
 	return map[string]*bool{
 		"jpg": &s.JPG, "clip": &s.Clip, "notify": &s.Notify, "rightMenu": &s.RightMenu, "startup": &s.Startup,
-		"startMenu": &s.StartMenu, "tvSound": &s.TVSound, "tvSmooth": &s.TVSmooth, "tvCard": &s.TVCard,
+		"startMenu": &s.StartMenu, "tvSound": &s.TVSound, "tvSmooth": &s.TVSmooth, "tvCard": &s.TVCard, "screens": &s.Screens,
 	}[name]
 }
 
@@ -59,7 +62,7 @@ func dataDir() string {
 }
 
 func loadConfig() (Config, error) {
-	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, TVCard: true, Folder: downloadsDir()}}
+	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, TVCard: true, Screens: true, Folder: downloadsDir()}}
 	b, err := os.ReadFile(filepath.Join(dataDir(), "config.json"))
 	if err == nil {
 		if e := json.Unmarshal(b, &c); e != nil {
@@ -125,6 +128,7 @@ type App struct {
 	out, in []*Item
 	tmp     string
 	tv      tvControl
+	phone   phoneControl
 
 	// Keeping up to date.
 	lookTurn  sync.Mutex
@@ -135,11 +139,12 @@ type App struct {
 	used      atomic.Int64 // when somebody last did something
 
 	// The windows ask for news and the answer waits until there is some.
-	ver     uint64
-	news    chan struct{}
-	phones  int  // open phone pages
-	online  bool // a phone page is open, or was a moment ago
-	offline *time.Timer
+	ver      uint64
+	news     chan struct{}
+	screenID string // this PC in the list of TVs
+	phones   int    // open phone pages
+	online   bool   // a phone page is open, or was a moment ago
+	offline  *time.Timer
 }
 
 // changedLocked wakes everything waiting for news. a.mu must be held.
@@ -203,6 +208,7 @@ func newApp(c Config) *App {
 	}
 	a := &App{cfg: c, tmp: tmp, in: recent(c), ver: 1, news: make(chan struct{})}
 	a.used.Store(time.Now().Unix())
+	a.screenID = (&airplay.Receiver{Key: a.phoneKey()}).ID()
 	a.rememberLocked() // nobody else has it yet
 	return a
 }
@@ -256,6 +262,7 @@ func isHeic(name string) bool {
 }
 
 func (a *App) cleanup() {
+	a.receiveScreens(false)
 	a.stopTV()
 	os.RemoveAll(a.tmp)
 }
