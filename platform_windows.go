@@ -110,10 +110,6 @@ func downloadsDir() string {
 	return d
 }
 
-func systemProtection() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "SystemPropertiesProtection.exe")
-}
-
 // ---------- clipboard ----------
 
 func withClipboard(f func() error) error {
@@ -311,39 +307,6 @@ func pickFolder() (string, error) {
 		return nil
 	})
 	return path, err
-}
-
-// ---------- Wi-Fi card ----------
-
-var cardCache struct {
-	sync.Mutex
-	at   time.Time
-	list []Card
-}
-
-func wifiCards() []Card {
-	cardCache.Lock()
-	defer cardCache.Unlock()
-	if time.Since(cardCache.at) < 30*time.Second {
-		return cardCache.list
-	}
-	list := []Card{}
-	cardCache.at, cardCache.list = time.Now(), list
-	size := uint32(64 << 10)
-	buf := make([]byte, size)
-	first := (*windows.IpAdapterInfo)(unsafe.Pointer(&buf[0]))
-	if err := windows.GetAdaptersInfo(first, &size); err != nil {
-		log.Print("adapters: ", err)
-		return list
-	}
-	for ai := first; ai != nil; ai = ai.Next {
-		n := windows.ByteSliceToString(ai.Description[:])
-		if ai.Type == windows.IF_TYPE_IEEE80211 && !strings.Contains(n, "Virtual") {
-			list = append(list, Card{Name: n, Level: cardLevel(n)})
-		}
-	}
-	cardCache.list = list
-	return list
 }
 
 // ---------- icon by the clock ----------

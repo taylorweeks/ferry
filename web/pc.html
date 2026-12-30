@@ -111,10 +111,6 @@ nav button:hover{border-bottom-color:var(--hull-soft)}
 
 /* lists of things to do, settings, help */
 .lead{margin:8px 0 26px;color:var(--soft);max-width:62ch}
-.can{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}
-.can li{display:flex;align-items:center;gap:24px;padding:20px 0;border-bottom:1px solid var(--line)}
-.can p{color:var(--soft);margin-top:3px;max-width:62ch}
-.can button{flex:none;min-width:150px}
 .switch{display:flex;align-items:center;gap:24px;padding:18px 0;border-top:1px solid var(--line);cursor:pointer}
 .switch small{display:block;max-width:62ch}
 .switch input{appearance:none;flex:none;width:54px;height:31px;border-radius:16px;border:2px solid var(--soft);margin:0;position:relative;cursor:pointer}
@@ -135,11 +131,9 @@ dialog{border:0;border-radius:14px;background:var(--water);color:var(--ink);padd
 dialog::backdrop{background:rgb(5 25 32/.65)}
 dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-wrap:wrap}
 .steps>li button{margin-top:9px}
-.note{padding:14px 18px;border-left:5px solid var(--paint);background:var(--paper);margin:16px 0}
-.note.bad{border-color:var(--bad)}
 #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--water);padding:14px 24px;border-radius:8px;max-width:90vw;visibility:hidden;z-index:9}
 #toast.on{visibility:visible}
-@media (max-width:860px){.home,.setup{grid-template-columns:1fr}.setup{margin-top:0}.qr{max-width:300px}.can li{flex-wrap:wrap}}
+@media (max-width:860px){.home,.setup{grid-template-columns:1fr}.setup{margin-top:0}.qr{max-width:300px}}
 </style>
 </head>
 <body>
@@ -147,8 +141,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
   <span class="logo">Ferry</span>
   <nav id="nav" aria-label="Main">
     <button data-go="home">Send and receive</button>
-    <button data-go="tv">Screen mirroring</button>
-    <button data-go="more">More</button>
+    <button data-go="tv">AirPlay</button>
     <button data-go="settings">Settings</button>
   </nav>
   <button id="onTV" hidden title="Stop showing this PC on the TV">Stop TV</button>
@@ -211,7 +204,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
   </section>
 
   <section id="v-tv" hidden>
-    <h1 style="margin-bottom:26px">Screen mirroring</h1>
+    <h1 style="margin-bottom:26px">AirPlay</h1>
     <h2>This PC to your TV</h2>
     <div class="tvbox" style="margin-top:14px">
       <div id="tvStage" class="stage" hidden></div>
@@ -236,12 +229,6 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
         <li>Choose <b id="pcName"></b>. Both need to be on the same Wi-Fi.</li></ol>
     </div>
     <div class="group" data-sets="screens"></div>
-  </section>
-
-  <section id="v-more" hidden>
-    <h1>More you can do</h1>
-    <p class="lead">These use free apps from other people. Pick one and Ferry walks you through it.</p>
-    <ul class="can" id="can"></ul>
   </section>
 
   <section id="v-settings" hidden>
@@ -271,7 +258,6 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
     <li>Turn off any VPN on the PC and the iPhone.</li></ul>
   <p id="ipBox" hidden><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"></select></label></p>
   <div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
-<dialog id="guide" aria-labelledby="gT"><h2 id="gT"></h2><div id="gBody"></div><div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
 <dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p style="margin-top:12px">You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
 <div id="toast" role="status"></div>
 
@@ -279,7 +265,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
 <script>
 const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q);
 const el = (t, p = {}, ...k) => { const n = Object.assign(document.createElement(t), p); n.append(...k.filter(x => x != null)); return n };
-let S = null, T = { tools: [], cards: [] }, view = '', openGuide = '', toastT, was = {}, scanT;
+let S = null, view = '', toastT, was = {}, scanT;
 const changed = (k, v) => { v = JSON.stringify(v); if (was[k] === v) return false; was[k] = v; return true };
 
 const toast = m => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 5000) };
@@ -301,7 +287,6 @@ function go(v, focus = true) {
   scrollTo(0, 0);
   clearInterval(scanT);
   if (v === 'tv') { look(); scanT = setInterval(look, 20000) }
-  if (v === 'more') loadTools();
   if (focus) document.querySelector('main').focus({ preventScroll: true });
 }
 
@@ -350,45 +335,6 @@ function drawIn() {
       i.heic ? el('small', { textContent: 'Getting ready' }) : shows(i.name) ? el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(el('b', { textContent: ext(i.name) })) }) : el('b', { textContent: ext(i.name) })),
       el('div', { className: 'under' }, el('span', { className: 'name grow', textContent: i.name, title: i.name }), btn('Find', () => act('reveal', { id: i.id }), 'link')));
   }));
-}
-
-// ----- guides -----
-const verdict = {
-  good: 'Good news: your Wi-Fi card should work well, and you can stay online while files move.',
-  drops: 'Your Wi-Fi card should work. Your internet pauses while files move.',
-  rough: 'Your Wi-Fi card can do this, but transfers may be slow or fail sometimes.',
-  maybe: 'Your Wi-Fi card works in some PCs and not others. It\'s worth a try.',
-  no: 'Your Wi-Fi card can\'t do this.',
-  unknown: 'Ferry doesn\'t recognize your Wi-Fi card, so this may not work.'
-};
-const warnTip = 'If Windows shows a blue warning, click "More info", then "Run anyway".';
-function guides() {
-  const has = Object.fromEntries(T.tools.map(t => [t.id, t.installed]));
-  const run = (id, value) => () => act('tool', { id, value });
-  const get = (id, app, extra) => has[id] ? { t: `${app} is already installed.` } : { t: `Download ${app} and open the file. ${extra || warnTip}`, b: 'Get ' + app, f: run(id, 'site') };
-  const card = T.cards[0], lv = card ? card.level : 'none', can = ['good', 'drops', 'rough', 'maybe', 'unknown'].includes(lv);
-  return {
-    airdrop: { h: 'Use real AirDrop', d: 'Make this PC show up in your iPhone\'s AirDrop list.', v: lv === 'none' ? 'Ferry didn\'t find a Wi-Fi card in this PC.' : verdict[lv], bad: !can || lv === 'unknown', c: card?.name,
-      s: can ? [{ t: 'Make a restore point, so you can undo this if your Wi-Fi acts up. Click "Create" in the window that opens.', b: 'Open restore points', f: run('airdrop', 'restorepoint') }, get('airdrop', 'nekodrop', 'Only use this button. A site called neko-drop.com is a fake that spreads malware. ' + warnTip), { t: 'Turn on Bluetooth. Then click the purple cat next to the clock and turn on receiving.' }, { t: 'On your iPhone, open Settings, General, AirDrop, and choose "Everyone for 10 Minutes".' }]
-        : [{ t: 'You\'d need a small USB Wi-Fi adapter that works with an app called WinDrop. Check the list of chips on its page before you buy one.', b: 'See WinDrop', f: run('usb', 'site') }],
-      n: can ? 'Sending with Ferry works on any PC, so you only need this if you want the AirDrop button itself.' : 'You don\'t need this to move files. Ferry already does that.', x: has.airdrop ? ['Put my Wi-Fi back to normal', run('airdrop', 'restore')] : null },
-    messages: { h: 'Text and take calls from this PC', d: 'Send iMessages one person at a time, and answer calls.', s: [{ t: 'Open Phone Link, which comes with Windows 11, and choose iPhone.', b: 'Open Phone Link', f: run('messages') }, { t: 'Scan the code it shows with your iPhone and follow the steps there.' }, { t: 'On your iPhone, open Settings, Bluetooth, tap the "i" next to this PC, and turn on every switch.' }], n: 'Group chats and photos don\'t work in Phone Link. Send photos with Ferry.' },
-    ipad: { h: 'Use an iPad as a second screen', d: 'Get extra room for your windows.', s: [get('ipad', 'spacedesk', 'Choose the version for your Windows.'), { t: 'On your iPad, get the free spacedesk app from the App Store.' }, { t: 'Open it on the iPad and tap this PC\'s name. Both need the same Wi-Fi.' }] }
-  };
-}
-function drawMore() {
-  const g = guides();
-  const row = k => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: g[k].h }), el('p', { textContent: g[k].d })), btn('Show me how', () => { openGuide = k; drawGuide(); $('guide').showModal() }));
-  $('can').replaceChildren(...Object.keys(g).map(row));
-  if ($('guide').open) drawGuide();
-}
-function drawGuide() {
-  const g = guides()[openGuide];
-  $('gT').textContent = g.h;
-  $('gBody').replaceChildren(
-    ...(g.v ? [el('p', { className: 'note' + (g.bad ? ' bad' : '') }, g.v, g.c ? el('small', { textContent: g.c, style: 'display:block' }) : null)] : []),
-    el('ol', { className: 'steps' }, ...g.s.map(s => el('li', {}, el('div', { textContent: s.t }), s.b ? btn(s.b, s.f) : null))),
-    ...(g.n ? [el('small', { textContent: g.n })] : []), ...(g.x ? [el('p', { style: 'margin-top:14px' }, btn(...g.x))] : []));
 }
 
 // ----- settings -----
@@ -478,11 +424,6 @@ function drawTV() {
   }
 }
 
-async function loadTools() {
-  try { T = await (await fetch('/tools')).json(); T.cards ||= [] } catch { return }
-  if (changed('more', T)) drawMore();
-}
-
 function draw() {
   const on = S.online;
   $('status').className = on ? 'on' : '';
@@ -544,7 +485,6 @@ $('onTV').onclick = stopTV;
 $('phoneStop').onclick = () => act('screenstop');
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };
-addEventListener('focus', () => { if (view === 'more') loadTools() });
 let updating = false;
 $('freshB').onclick = async () => { if (S.update === 'ready') updating = await act('update', {}, 'Updating Ferry. This takes a few seconds.'); else act('site') };
 $('look').onclick = async () => {

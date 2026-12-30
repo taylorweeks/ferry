@@ -269,17 +269,6 @@ func TestCollect(t *testing.T) {
 	}
 }
 
-func TestCards(t *testing.T) {
-	for n, want := range map[string]string{
-		"Intel(R) Wi-Fi 6E AX211 160MHz": "good", "Realtek 8852CE WiFi 6E PCI-E NIC": "drops", "MediaTek Wi-Fi 6 MT7921 Wireless LAN Card": "rough",
-		"Qualcomm FastConnect 7800": "no", "Intel(R) Wireless-AC 9260 160MHz": "no", "Realtek 8821CE Wireless LAN": "unknown",
-	} {
-		if got := cardLevel(n); got != want {
-			t.Error(n, got, want)
-		}
-	}
-}
-
 func FuzzExif(f *testing.F) {
 	f.Add([]byte("Exif\x00\x00II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) { withExif([]byte{0xFF, 0xD8, 0xFF, 0xD9}, exifFromHEIC(b)) })

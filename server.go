@@ -381,9 +381,6 @@ func (a *App) pcHandler() http.Handler {
 		return nil
 	})
 	on("GET /state", a.pcState)
-	on("GET /tools", func(w http.ResponseWriter, _ *http.Request) error {
-		return sendJSON(w, map[string]any{"tools": toolStates(), "cards": wifiCards()})
-	})
 	on("GET /in/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		it, _ := a.item(r.PathValue("id"))
 		if !it.Heic {
@@ -604,8 +601,6 @@ func (a *App) act(what, id, text, value string, on bool) error {
 		}
 	case "folder":
 		return a.openFolder()
-	case "tool":
-		return openTool(id, value)
 	case "set":
 		return a.set(id, value, on)
 	case "unpair":

@@ -21,7 +21,6 @@ It keeps itself up to date: a new version is fetched while it's open, and put in
 - Walks you through setting up the iPhone Share menu and automatic photo saving
 - Shows your screen, with sound, on an Apple TV or a TV with AirPlay
 - Shows the screen of an iPhone or iPad on the PC, with sound
-- Guides you to other free apps for real AirDrop, iMessage and using an iPad as a second screen
 
 ## Privacy
 
@@ -35,13 +34,13 @@ Open **Settings > Apps** in Windows, find Ferry, and uninstall it. Files that ca
 
 ![Connecting to a TV](docs/tv.png)
 
-Open **Screen mirroring**, pick your TV, and type the code it shows the first time. The picture is 1080p. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
+Open **AirPlay**, pick your TV, and type the code it shows the first time. The picture is 1080p. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
 
 If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 
 ## Show your iPhone on the PC
 
-On your iPhone, open Control Center, tap **Screen Mirroring**, and choose the name of your PC. Its screen appears in a window. To stop, close the window or tap **Stop Mirroring** on the phone. You can turn this off under **Screen mirroring**; while it's on, anyone on your Wi-Fi can show their screen on the PC.
+On your iPhone, open Control Center, tap **Screen Mirroring**, and choose the name of your PC. Its screen appears in a window. To stop, close the window or tap **Stop Mirroring** on the phone. You can turn this off under **AirPlay**; while it's on, anyone on your Wi-Fi can show their screen on the PC.
 
 If something goes wrong, `%APPDATA%\Ferry\ferry.log` says what happened.
 

@@ -33,7 +33,6 @@ func shapeScreen(int, int)      {}
 func letFront()                 {}
 func windowOpen() bool          { return false }
 func downloadsDir() string      { h, _ := os.UserHomeDir(); return filepath.Join(h, "Downloads") }
-func systemProtection() string  { return "protection" }
 
 func readClipboard() (string, error) {
 	fake.Lock()
@@ -49,9 +48,6 @@ func writeClipboard(s string) error {
 
 func setSystem(string, bool) error { return nil }
 func pickFolder() (string, error)  { return "", nil }
-func wifiCards() []Card {
-	return []Card{{Name: "Intel(R) Wi-Fi 6 AX201 160MHz", Level: cardLevel("Intel(R) Wi-Fi 6 AX201 160MHz")}}
-}
 func notify(string, string)        {}
 func runTray(*App)                 { <-trayClosed }
 func closeTray()                   { close(trayClosed) }
