@@ -1,0 +1,7 @@
+qrcode-generator 2.0.4, MIT License
+Copyright (c) 2009 Kazuhiko Arase
+https://github.com/kazuhikoarase/qrcode-generator
+
+libheif-js 1.23.7, LGPL-3.0
+https://github.com/catdad-experiments/libheif-js
+To use a different version, replace web/lib/libheif.js in Source and run build.sh.

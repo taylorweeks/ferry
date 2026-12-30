@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ferry</title>
+<style>
+:root{
+  --water:#dfeaec;--paper:#f8fbfb;--ink:#0b2831;--soft:#45606a;--line:#b9ccd1;
+  --hull:#0f4354;--hull2:#185a6f;--hull-ink:#f0f8f9;--hull-soft:#b4d1d8;--paint:#ffc629;--bad:#a8261c;--ok:#1d7a4c;--link:#0b5a73;
+  --sign:Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;
+  color-scheme:light dark
+}
+@media (prefers-color-scheme:dark){:root{
+  --water:#0b2027;--paper:#12303a;--ink:#e8f2f4;--soft:#a5bfc6;--line:#2f525d;--hull:#164f62;--hull2:#1f6780;--link:#8fd3e6;--bad:#ff9d92;--ok:#6fd6a0
+}}
+*{box-sizing:border-box}
+html{height:100%}
+body{margin:0;min-height:100%;background:var(--water);color:var(--ink);font:17px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+h1,h2,h3{font-family:var(--sign);font-weight:600;margin:0;line-height:1.15}
+h1{font-size:38px}h2{font-size:26px}h3{font-size:20px}
+p{margin:0}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:9px 18px;min-height:44px;cursor:pointer}
+button:hover{border-color:currentColor}
+button.main{background:var(--paint);border-color:var(--paint);color:#1b1600;font-weight:600}
+button.main:hover{background:#ffd45c}
+button.big{font-size:20px;padding:13px 30px;min-height:56px}
+button.link{background:none;border:0;color:var(--link);text-decoration:underline;text-underline-offset:3px;padding:6px 8px;min-height:36px}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--paint);outline-offset:2px}
+main:focus,h1:focus,h2:focus{outline:none}
+small{font-size:15px;color:var(--soft)}
+[hidden]{display:none!important}
+
+/* top bar */
+header{display:flex;align-items:center;gap:8px;padding:14px 28px;background:var(--hull);color:var(--hull-ink);flex-wrap:wrap}
+.logo{font:600 27px var(--sign);margin-right:18px}
+nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+nav button{background:none;border:0;border-bottom:4px solid transparent;border-radius:0;padding:8px 14px}
+nav button[aria-current=page]{border-bottom-color:var(--paint);font-weight:600}
+nav button:hover{border-bottom-color:var(--hull-soft)}
+#status{display:flex;align-items:center;gap:9px;background:none;border:1px solid var(--hull-soft);border-radius:22px;padding:6px 16px;min-height:40px}
+#status::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid var(--hull-soft)}
+#status.on::before{background:#5fe0a0;border-color:#5fe0a0}
+.wrap{max-width:1120px;margin:0 auto;padding:30px 28px 50px}
+
+/* first-time setup */
+.setup{display:grid;grid-template-columns:320px 1fr;gap:48px;align-items:center;max-width:900px;margin:6vh auto 0}
+.qr{background:#fff;color:#000;padding:18px;border-radius:12px;aspect-ratio:1}
+.qr svg{display:block;width:100%;height:100%}
+.setup ol,.steps{padding:0;margin:24px 0;list-style:none;counter-reset:n}
+.setup ol li,.steps>li{counter-increment:n;position:relative;padding:3px 0 20px 52px}
+.setup ol li::before,.steps>li::before{content:counter(n);position:absolute;left:0;top:0;width:34px;height:34px;border-radius:50%;background:var(--hull);color:var(--hull-ink);font:600 18px/34px var(--sign);text-align:center}
+.wait{display:flex;align-items:center;gap:12px;font-weight:600}
+.wait::before{content:"";width:20px;height:20px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--hull2);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.wait::before{animation:none}}
+.done{max-width:640px;margin:6vh auto 0}
+.done>p{margin:12px 0 26px;font-size:19px}
+
+/* home */
+.home{display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:start}
+.deck{background:var(--hull);color:var(--hull-ink);border-radius:14px 14px 44px 44px;padding:26px 28px 32px}
+.drop{border:3px dashed var(--paint);border-radius:12px;margin:18px 0;padding:36px 20px;text-align:center}
+.drop p{font-size:20px;margin-bottom:16px}
+.over .drop{background:var(--hull2);border-style:solid}
+.deck textarea{width:100%;background:var(--paper);color:var(--ink);border:0;border-radius:8px;padding:11px 14px;min-height:50px;resize:vertical;display:block}
+.say{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}
+.say button{min-height:50px}
+.deck .link,.deck small{color:var(--hull-soft)}
+.deck .link{color:var(--paint)}
+.deck progress{width:100%;height:10px;accent-color:var(--paint)}
+.queue{margin-top:22px}
+.queue .head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.queue ul{list-style:none;padding:0;margin:8px 0 0}
+.queue li{display:flex;align-items:center;gap:13px;padding:10px 0;background:repeating-linear-gradient(90deg,var(--paint) 0 22px,transparent 22px 38px) 0 0/100% 2px no-repeat}
+.pic{width:46px;height:46px;border-radius:6px;object-fit:cover;flex:none;background:var(--hull2);display:grid;place-items:center;font:600 13px var(--sign);color:var(--hull-ink);overflow:hidden}
+.grow{flex:1;min-width:0}
+.name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arrive .head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:20px;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:16px;list-style:none;margin:0;padding:0}
+.grid li{min-width:0}
+.tile{display:block;width:100%;aspect-ratio:1;padding:0;border-radius:10px;overflow:hidden;background:var(--paper);position:relative}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile b{font:600 26px var(--sign);color:var(--soft)}
+.tile.txt{padding:13px;text-align:left;overflow:hidden;line-height:1.4;font-size:15px;overflow-wrap:anywhere;display:flex;align-items:flex-start}
+.under{display:flex;align-items:center;gap:4px;font-size:15px}
+.under .link{font-size:15px;padding:4px 2px;flex:none}
+.empty{border:1px solid var(--line);border-radius:12px;padding:28px;color:var(--soft)}
+.empty h3{color:var(--ink);margin-bottom:8px}
+
+/* lists of things to do, settings, help */
+.lead{margin:8px 0 26px;color:var(--soft);max-width:62ch}
+.can{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}
+.can li{display:flex;align-items:center;gap:24px;padding:20px 0;border-bottom:1px solid var(--line)}
+.can p{color:var(--soft);margin-top:3px;max-width:62ch}
+.can button{flex:none;min-width:150px}
+.switch{display:flex;align-items:center;gap:24px;padding:18px 0;border-top:1px solid var(--line);cursor:pointer}
+.switch small{display:block;max-width:62ch}
+.switch input{appearance:none;flex:none;width:54px;height:31px;border-radius:16px;border:2px solid var(--soft);margin:0;position:relative;cursor:pointer}
+.switch input::after{content:"";position:absolute;width:19px;height:19px;border-radius:50%;background:var(--soft);left:4px;top:4px}
+.switch input:checked{background:var(--ok);border-color:var(--ok)}
+.switch input:checked::after{left:27px;background:var(--water)}
+.group{max-width:780px;margin-bottom:38px}
+.group h2{margin-bottom:14px}
+.place{display:flex;align-items:center;gap:16px;padding:0 0 18px;flex-wrap:wrap}
+.place code{font:inherit;color:var(--soft);overflow-wrap:anywhere;flex:1;min-width:200px}
+details{border-top:1px solid var(--line);max-width:780px}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{padding:18px 0;font:600 20px var(--sign);cursor:pointer}
+details>div{padding:0 0 22px;max-width:66ch}
+details ul{margin:0;padding-left:22px}details li{margin-bottom:8px}
+
+dialog{border:0;border-radius:14px;background:var(--water);color:var(--ink);padding:30px 34px;width:min(680px,94vw);max-height:92vh}
+dialog::backdrop{background:rgb(5 25 32/.65)}
+dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-wrap:wrap}
+.steps>li button{margin-top:9px}
+.note{padding:14px 18px;border-left:5px solid var(--paint);background:var(--paper);margin:16px 0}
+.note.bad{border-color:var(--bad)}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--water);padding:14px 24px;border-radius:8px;max-width:90vw;visibility:hidden;z-index:9}
+#toast.on{visibility:visible}
+@media (max-width:860px){.home,.setup{grid-template-columns:1fr}.setup{margin-top:0}.qr{max-width:300px}.can li{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">Ferry</span>
+  <nav id="nav" aria-label="Main">
+    <button data-go="home">Send and receive</button>
+    <button data-go="more">More you can do</button>
+    <button data-go="settings">Settings</button>
+    <button data-go="help">Help</button>
+  </nav>
+  <button id="status" title="Pair a phone or show the code again">Starting</button>
+</header>
+
+<main class="wrap" tabindex="-1">
+  <section id="v-setup" hidden>
+    <div class="setup">
+      <div class="qr" data-qr></div>
+      <div>
+        <h1>Connect your iPhone</h1>
+        <ol>
+          <li>Make sure your iPhone is on the same Wi-Fi as this PC.</li>
+          <li>Open the Camera app and point it at this code.</li>
+          <li>Tap the link that pops up.</li>
+        </ol>
+        <p class="wait" id="waiting">Waiting for your iPhone</p>
+        <p style="margin-top:20px"><button class="link" style="padding-left:0" data-help>It's not working</button> <button class="link" id="skip">Skip for now</button></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-done" hidden>
+    <div class="done">
+      <h1>You're connected</h1>
+      <p>Tap "Send photos" on your iPhone to try it. These are handy to turn on now, and you can change them later in Settings.</p>
+      <div data-sets="startMenu,startup,rightMenu"></div>
+      <p style="margin-top:26px"><button class="main big" id="finish">Start using Ferry</button></p>
+    </div>
+  </section>
+
+  <section id="v-home" hidden>
+    <div class="home">
+      <div class="deck" id="deck">
+        <h2>Send to your iPhone</h2>
+        <div class="drop">
+          <p id="dropText">Drag photos or files here</p>
+          <button class="main big" id="pick">Choose files</button>
+          <progress id="bar" max="1" value="0" hidden></progress>
+        </div>
+        <input type="file" id="file" multiple hidden>
+        <form class="say" id="say">
+          <textarea id="text" rows="1" aria-label="Message or link to send" placeholder="Or type a message or link"></textarea>
+          <button class="main">Send</button>
+        </form>
+        <div class="queue" id="queue" hidden>
+          <div class="head"><h3>On its way</h3><button class="link" id="clear" hidden>Clear finished</button></div>
+          <small id="hint"></small>
+          <ul id="out"></ul>
+        </div>
+      </div>
+      <div class="arrive">
+        <div class="head"><h2>From your iPhone</h2><button id="folder">Open folder</button></div>
+        <ul class="grid" id="in"></ul>
+        <div class="empty" id="none" hidden><h3>Nothing here yet</h3><p>On your iPhone, open the Ferry page and tap "Send photos". They'll show up here and in your Ferry folder.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-more" hidden>
+    <h1>More you can do</h1>
+    <p class="lead">These use free apps from other people. Pick one and Ferry walks you through it.</p>
+    <ul class="can" id="can"></ul>
+  </section>
+
+  <section id="v-settings" hidden>
+    <div class="group"><h2>Where files are saved</h2>
+      <div class="place"><code id="where"></code><button id="change">Change folder</button></div>
+      <div data-sets="jpg"></div></div>
+    <div class="group"><h2>On this PC</h2><div data-sets="startMenu,startup,rightMenu,notify"></div></div>
+    <div class="group"><h2>Your iPhone</h2>
+      <div class="place"><p class="grow">Connect another iPhone or iPad, or show the code again.</p><button id="again">Show the code</button></div>
+      <div data-sets="clip"></div>
+      <div class="place" style="border-top:1px solid var(--line);padding-top:18px"><p class="grow">Disconnect every phone.<br><small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div>
+    <small id="ver"></small>
+  </section>
+
+  <section id="v-help" hidden>
+    <h1 style="margin-bottom:24px">Help</h1>
+    <details id="h-connect"><summary>My iPhone can't open the page</summary><div><ul>
+      <li>Check that the iPhone is on Wi-Fi, not cellular, and not on a guest network.</li>
+      <li>On this PC, open Windows Security, then "Firewall &amp; network protection", then "Allow an app through firewall". Tick Private next to Ferry.</li>
+      <li>In Windows Settings, open your Wi-Fi network's properties and choose "Private network".</li>
+      <li>Turn off any VPN on the PC and the iPhone.</li></ul>
+      <p id="ipBox" hidden style="margin-top:14px"><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"></select></label></p></div></details>
+    <details><summary>Where do my photos go?</summary><div><p>Into the Ferry folder inside Downloads, unless you changed it in Settings. "Open folder" on the main page takes you there.</p></div></details>
+    <details><summary>How do I get back to Ferry on my iPhone?</summary><div><p>Bookmark the page in Safari, or tap Share and then "Add to Home Screen". You can also scan the code again.</p></div></details>
+    <details><summary>Does Ferry stay open when I close this window?</summary><div><p>Yes. It keeps running next to the clock, so your iPhone can still send things. To close it fully, right-click its icon there and choose "Quit Ferry".</p></div></details>
+    <details><summary>Is it private?</summary><div><p>Files go straight between your PC and your iPhone, never through the internet. They aren't encrypted on the way, so use Ferry at home and not on public Wi-Fi. Anyone who gets your code can send files, collect what's waiting, open links on this PC and use its clipboard.</p></div></details>
+  </section>
+</main>
+
+<dialog id="code" aria-labelledby="codeT"><h2 id="codeT">Scan with your iPhone camera</h2>
+  <div class="qr" data-qr style="width:300px;margin:20px auto"></div>
+  <p style="text-align:center">Your iPhone needs to be on the same Wi-Fi as this PC.</p>
+  <div class="end"><button data-help>It's not working</button><button class="main" data-close autofocus>Done</button></div></dialog>
+<dialog id="guide" aria-labelledby="gT"><h2 id="gT"></h2><div id="gBody"></div><div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
+<dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p style="margin-top:12px">You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
+<div id="toast" role="status"></div>
+
+<script src="/lib/qrcode.js"></script>
+<script>
+const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q);
+const el = (t, p = {}, ...k) => { const n = Object.assign(document.createElement(t), p); n.append(...k.filter(x => x != null)); return n };
+let S = null, view = '', openGuide = '', toastT, was = {};
+const changed = (k, v) => { v = JSON.stringify(v); if (was[k] === v) return false; was[k] = v; return true };
+
+const toast = m => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 5000) };
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'X-Ferry': '1' }, body: body instanceof Blob ? body : JSON.stringify(body || {}) });
+  if (!r.ok) throw new Error((await r.text()).trim() || 'That didn\'t work. Try again.');
+}
+const act = (what, body, done) => post('/do/' + what, body).then(() => { if (done) toast(done); return load() }).catch(e => toast(e.message));
+const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
+const btn = (t, f, c = '') => el('button', { type: 'button', textContent: t, className: c, onclick: f });
+const ext = n => (n.match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'file').toUpperCase();
+const shows = n => /\.(jpe?g|png|gif|webp|bmp)$/i.test(n);
+
+function go(v, focus = true) {
+  view = v;
+  for (const s of all('main>section')) s.hidden = s.id !== 'v-' + v;
+  $('nav').hidden = $('status').hidden = v === 'setup' || v === 'done';
+  for (const b of all('[data-go]')) b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  scrollTo(0, 0);
+  if (focus) document.querySelector('main').focus({ preventScroll: true });
+}
+
+// ----- sending -----
+function up(f, i, n) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/add?name=' + encodeURIComponent(f.name));
+    x.setRequestHeader('X-Ferry', '1');
+    x.upload.onprogress = e => $('bar').value = e.loaded / (e.total || 1);
+    $('dropText').textContent = n > 1 ? `Adding ${i} of ${n}` : 'Adding ' + f.name;
+    x.onload = () => x.status === 200 ? ok() : no();
+    x.onerror = no;
+    x.send(f);
+  });
+}
+async function addFiles(list) {
+  if (view !== 'home') go('home');
+  $('bar').hidden = false; $('pick').hidden = true;
+  let good = 0, bad = [];
+  for (const [i, f] of list.entries()) { try { await up(f, i + 1, list.length); good++ } catch { bad.push(f.name) } }
+  $('bar').hidden = true; $('pick').hidden = false; $('dropText').textContent = 'Drag photos or files here';
+  if (bad.length) toast(`${bad[0]}${bad.length > 1 ? ` and ${bad.length - 1} more` : ''} couldn't be added. For a folder, compress it to a ZIP file first.`);
+  load();
+}
+function drawOut() {
+  const o = S.out;
+  $('queue').hidden = !o.length;
+  $('clear').hidden = !o.some(i => i.taken);
+  $('hint').textContent = o.some(i => !i.taken) ? 'Open the Ferry page on your iPhone to get these.' : 'Your iPhone has everything.';
+  $('out').replaceChildren(...o.map(i => el('li', {},
+    i.kind === 'text' ? el('span', { className: 'pic', textContent: 'Text' }) : shows(i.name) ? el('img', { className: 'pic', src: '/thumb/' + i.id, alt: '' }) : el('span', { className: 'pic', textContent: ext(i.name) }),
+    el('span', { className: 'grow' }, el('span', { className: 'name', textContent: i.kind === 'text' ? i.text : i.name }), el('small', { textContent: i.taken ? 'Received' : 'Waiting' })),
+    btn(i.taken ? 'Clear' : 'Cancel', () => act('remove', { id: i.id }), 'link'))));
+}
+
+// ----- receiving -----
+function drawIn() {
+  $('none').hidden = S.in.length > 0;
+  $('in').replaceChildren(...S.in.map(i => {
+    if (i.kind === 'text') {
+      const link = /https?:\/\//.test(i.text), f = () => act(link ? 'link' : 'copy', { id: i.id }, link ? '' : 'Copied');
+      return el('li', {}, el('button', { type: 'button', className: 'tile txt', textContent: i.text.slice(0, 160), title: i.text, onclick: f }),
+        el('div', { className: 'under' }, btn(link ? 'Open link' : 'Copy', f, 'link'), link ? btn('Copy', () => act('copy', { id: i.id }, 'Copied'), 'link') : null));
+    }
+    return el('li', {}, el('button', { type: 'button', className: 'tile', title: 'Open ' + i.name, ariaLabel: 'Open ' + i.name, onclick: () => act('open', { id: i.id }) },
+      i.heic ? el('small', { textContent: 'Getting ready' }) : shows(i.name) ? el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy' }) : el('b', { textContent: ext(i.name) })),
+      el('div', { className: 'under' }, el('span', { className: 'name grow', textContent: i.name, title: i.name }), btn('Find', () => act('reveal', { id: i.id }), 'link')));
+  }));
+}
+
+// ----- guides -----
+const verdict = {
+  good: 'Good news: your Wi-Fi card should work well, and you can stay online while files move.',
+  drops: 'Your Wi-Fi card should work. Your internet pauses while files move.',
+  rough: 'Your Wi-Fi card can do this, but transfers may be slow or fail sometimes.',
+  maybe: 'Your Wi-Fi card works in some PCs and not others. It\'s worth a try.',
+  no: 'Your Wi-Fi card can\'t do this.',
+  unknown: 'Ferry doesn\'t recognize your Wi-Fi card, so this may not work.'
+};
+const warnTip = 'If Windows shows a blue warning, click "More info", then "Run anyway".';
+function guides() {
+  const has = Object.fromEntries(S.tools.map(t => [t.id, t.installed]));
+  const run = (id, value) => () => act('tool', { id, value });
+  const get = (id, app, extra) => has[id] ? { t: `${app} is already installed.` } : { t: `Download ${app} and open the file. ${extra || warnTip}`, b: 'Get ' + app, f: run(id, 'site') };
+  const card = S.cards?.[0], lv = card ? card.level : 'none', can = ['good', 'drops', 'rough', 'maybe', 'unknown'].includes(lv);
+  return {
+    tv: { h: 'Show this PC on your TV', d: 'Put your screen on an Apple TV or a TV with AirPlay.', s: [get('airplay', 'RustPlay', 'Pick the file with "Setup" in its name. ' + warnTip), { t: 'Turn on your TV. It needs to be on the same Wi-Fi as this PC.' }, { t: 'Open RustPlay and choose your TV.', b: 'Open RustPlay', f: run('airplay') }], n: 'Netflix, Apple TV+ and similar usually show a black screen, because they block copying. Use the app on the TV for those.' },
+    mirror: { h: 'Show your iPhone on this PC', d: 'See your phone\'s screen here, with sound.', s: [get('airplay', 'RustPlay', 'Pick the file with "Setup" in its name. ' + warnTip), { t: 'Open RustPlay and leave it running.', b: 'Open RustPlay', f: run('airplay') }, { t: 'On your iPhone, open Control Center, tap Screen Mirroring, and choose this PC.' }] },
+    airdrop: { h: 'Use real AirDrop', d: 'Make this PC show up in your iPhone\'s AirDrop list.', v: lv === 'none' ? 'Ferry didn\'t find a Wi-Fi card in this PC.' : verdict[lv], bad: !can || lv === 'unknown', c: card?.name,
+      s: can ? [{ t: 'Make a restore point, so you can undo this if your Wi-Fi acts up. Click "Create" in the window that opens.', b: 'Open restore points', f: run('airdrop', 'restorepoint') }, get('airdrop', 'nekodrop', 'Only use this button. A site called neko-drop.com is a fake that spreads malware. ' + warnTip), { t: 'Turn on Bluetooth. Then click the purple cat next to the clock and turn on receiving.' }, { t: 'On your iPhone, open Settings, General, AirDrop, and choose "Everyone for 10 Minutes".' }]
+        : [{ t: 'You\'d need a small USB Wi-Fi adapter that works with an app called WinDrop. Check the list of chips on its page before you buy one.', b: 'See WinDrop', f: run('usb', 'site') }],
+      n: can ? 'Sending with Ferry works on any PC, so you only need this if you want the AirDrop button itself.' : 'You don\'t need this to move files. Ferry already does that.', x: has.airdrop ? ['Put my Wi-Fi back to normal', run('airdrop', 'restore')] : null },
+    messages: { h: 'Text and take calls from this PC', d: 'Send iMessages one person at a time, and answer calls.', s: [{ t: 'Open Phone Link, which comes with Windows 11, and choose iPhone.', b: 'Open Phone Link', f: run('messages') }, { t: 'Scan the code it shows with your iPhone and follow the steps there.' }, { t: 'On your iPhone, open Settings, Bluetooth, tap the "i" next to this PC, and turn on every switch.' }], n: 'Group chats and photos don\'t work in Phone Link. Send photos with Ferry.' },
+    ipad: { h: 'Use an iPad as a second screen', d: 'Get extra room for your windows.', s: [get('ipad', 'spacedesk', 'Choose the version for your Windows.'), { t: 'On your iPad, get the free spacedesk app from the App Store.' }, { t: 'Open it on the iPad and tap this PC\'s name. Both need the same Wi-Fi.' }] }
+  };
+}
+function drawMore() {
+  const g = guides();
+  $('can').replaceChildren(...Object.keys(g).map(k => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: g[k].h }), el('p', { textContent: g[k].d })), btn('Show me how', () => { openGuide = k; drawGuide(); $('guide').showModal() }))));
+  if ($('guide').open) drawGuide();
+}
+function drawGuide() {
+  const g = guides()[openGuide];
+  $('gT').textContent = g.h;
+  $('gBody').replaceChildren(
+    ...(g.v ? [el('p', { className: 'note' + (g.bad ? ' bad' : '') }, g.v, g.c ? el('small', { textContent: g.c, style: 'display:block' }) : null)] : []),
+    el('ol', { className: 'steps' }, ...g.s.map(s => el('li', {}, el('div', { textContent: s.t }), s.b ? btn(s.b, s.f) : null))),
+    ...(g.n ? [el('small', { textContent: g.n })] : []), ...(g.x ? [el('p', { style: 'margin-top:14px' }, btn(...g.x))] : []));
+}
+
+// ----- settings -----
+const sets = {
+  startMenu: ['Put Ferry in the Start menu', 'So you can find it again. Keep Ferry.exe where it is.'],
+  startup: ['Start Ferry when I turn on this PC', 'It waits quietly next to the clock, ready for your iPhone.'],
+  rightMenu: ['Add "Send to iPhone" when I right-click a file', 'On Windows 11, choose "Show more options" to see it.'],
+  notify: ['Tell me when something arrives', ''],
+  jpg: ['Turn iPhone photos into JPGs', 'JPGs open everywhere. The originals are kept too, in "HEIC originals". Leave this window open while it works.'],
+  clip: ['Share copy and paste', 'Lets your iPhone read what you copied here, and paste here. Turn it off if you copy passwords.']
+};
+function drawSettings() {
+  $('where').textContent = S.settings.folder;
+  $('ver').textContent = 'Ferry ' + S.version;
+  for (const box of all('[data-sets]')) box.replaceChildren(...box.dataset.sets.split(',').map(k => el('label', { className: 'switch' },
+    el('span', { className: 'grow' }, sets[k][0], sets[k][1] ? el('small', { textContent: sets[k][1] }) : null),
+    el('input', { type: 'checkbox', role: 'switch', checked: S.settings[k], onchange: e => act('set', { id: k, on: e.target.checked }).then(() => { was.set = ''; load() }) }))));
+}
+function drawQR() {
+  for (const box of all('[data-qr]')) {
+    if (!S.link) { box.textContent = 'This PC isn\'t connected to a network. Connect to Wi-Fi and the code will appear here.'; continue }
+    const q = qrcode(0, 'M'); q.addData(S.link); q.make();
+    box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  }
+  $('ipBox').hidden = S.ips.length < 2;
+  $('ip').replaceChildren(...S.ips.map(i => el('option', { value: i, textContent: i, selected: i === S.addr })));
+}
+
+// ----- HEIC to JPG -----
+let worker, converting = false;
+async function convert() {
+  const it = !converting && S.in.find(i => i.heic);
+  if (!it) return;
+  converting = true;
+  let jpg = new Blob();
+  try {
+    const r = await fetch('/in/' + it.id);
+    if (r.ok) {
+      const buf = await r.arrayBuffer();
+      worker ||= new Worker('/lib/heic-worker.js');
+      const out = await new Promise((ok, no) => {
+        const t = setTimeout(() => no(new Error('too slow')), 90000);
+        worker.onmessage = e => { clearTimeout(t); ok(e.data) };
+        worker.onerror = e => { clearTimeout(t); no(e) };
+        worker.postMessage(buf, [buf]);
+      });
+      if (out.blob) jpg = out.blob;
+    }
+  } catch { worker?.terminate(); worker = null }
+  if (!jpg.size) toast(`${it.name} couldn't be turned into a JPG, so it's saved as it was.`);
+  try { await post('/jpg/' + it.id, jpg) } catch (e) { toast(e.message) }
+  converting = false;
+  load();
+}
+
+async function load() {
+  try {
+    const r = await fetch('/state');
+    if (!r.ok) throw 0;
+    S = await r.json(); S.out ||= []; S.in ||= []; S.ips ||= [];
+  } catch { $('status').textContent = 'Ferry is closed'; $('status').className = ''; toast('Ferry has closed. Open it again to keep going.'); return }
+  const on = S.seen >= 0 && S.seen < 15;
+  $('status').className = on ? 'on' : '';
+  $('status').textContent = on ? 'iPhone connected' : !S.addr ? 'This PC is offline' : S.paired ? 'iPhone not open' : 'Connect iPhone';
+  if (changed('qr', [S.link, S.ips])) drawQR();
+  if (changed('out', S.out)) drawOut();
+  if (changed('in', S.in)) drawIn();
+  if (changed('more', [S.tools, S.cards])) drawMore();
+  if (changed('set', S.settings)) drawSettings();
+  if (!view) go(S.paired ? 'home' : 'setup', false);
+  else if (view === 'setup' && S.paired) go('done');
+  if ($('code').open && on && load.fresh) { load.fresh = false; $('code').close(); toast('Connected') }
+  convert();
+}
+
+const showCode = () => { load.fresh = !(S?.seen >= 0 && S.seen < 15); $('code').showModal() };
+all('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+all('[data-help]').forEach(b => b.onclick = () => { b.closest('dialog')?.close(); go('help'); $('h-connect').open = true });
+$('status').onclick = $('again').onclick = showCode;
+$('skip').onclick = $('finish').onclick = () => go('home');
+$('pick').onclick = () => $('file').click();
+$('file').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l) };
+$('folder').onclick = () => act('folder');
+$('clear').onclick = () => act('cleartaken');
+$('say').onsubmit = e => { e.preventDefault(); const t = $('text').value; if (!t.trim()) return $('text').focus(); post('/do/text', { text: t }).then(() => { $('text').value = ''; load() }).catch(x => toast(x.message)) };
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } };
+$('change').onclick = async () => { $('change').disabled = true; await act('pickfolder'); $('change').disabled = false };
+$('unpair').onclick = () => $('sure').showModal();
+$('yes').onclick = async () => { $('sure').close(); await act('unpair'); go('setup') };
+$('ip').onchange = e => act('set', { id: 'addr', value: e.target.value }, 'Address changed. Scan the code again.').then(showCode);
+let depth = 0;
+const over = on => $('deck').classList.toggle('over', on);
+addEventListener('dragenter', e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) { depth++; if (view !== 'setup' && view !== 'home') go('home'); over(true) } });
+addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; over(false) } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); depth = 0; over(false); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]) });
+load(); setInterval(load, 1500);
+</script>
+</body>
+</html>

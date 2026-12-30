@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<title>Ferry</title>
+<style>
+:root{
+  --water:#dfeaec;--paper:#f8fbfb;--ink:#0b2831;--soft:#45606a;--line:#b9ccd1;
+  --hull:#0f4354;--hull2:#185a6f;--hull-ink:#f0f8f9;--hull-soft:#b4d1d8;--paint:#ffc629;--link:#0b5a73;
+  --sign:"DIN Alternate",Bahnschrift,"Avenir Next Condensed",sans-serif;color-scheme:light dark
+}
+@media (prefers-color-scheme:dark){:root{--water:#0b2027;--paper:#12303a;--ink:#e8f2f4;--soft:#a5bfc6;--line:#2f525d;--hull:#164f62;--hull2:#1f6780;--link:#8fd3e6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--water);color:var(--ink);font:18px/1.45 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--sign);margin:0;line-height:1.15}h1{font-size:30px}h2{font-size:24px;margin-bottom:12px}h3{font-size:20px}
+p{margin:0}small{font-size:15px;color:var(--soft)}[hidden]{display:none!important}
+.top{background:var(--hull);color:var(--hull-ink);border-radius:0 0 40px 40px;padding:max(18px,env(safe-area-inset-top)) 20px 30px}
+.in{max-width:560px;margin:0 auto}
+.top small{color:var(--hull-soft)}
+.top .two{margin-top:18px}
+.body{padding:28px 20px max(60px,env(safe-area-inset-bottom))}
+section{margin-bottom:36px}
+button,.btn{font:600 18px -apple-system,system-ui,sans-serif;color:inherit;min-height:54px;padding:11px 18px;border:1px solid var(--line);border-radius:12px;background:var(--paper);text-decoration:none;display:flex;align-items:center;justify-content:center;width:100%;text-align:center}
+.main{background:var(--paint);border-color:var(--paint);color:#1b1600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two .main{min-height:104px;font:600 21px var(--sign);padding:10px 6px;white-space:nowrap;flex-direction:column;gap:7px}
+.two svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:3px solid var(--paint);outline-offset:3px}
+#prog{margin-top:18px;font-size:19px}
+progress{width:100%;height:14px;accent-color:var(--paint);display:block;margin-top:10px}
+.card{background:var(--paper);border-radius:14px;padding:16px;margin-bottom:14px}
+.card img,.card video{display:block;width:100%;max-height:60vh;object-fit:contain;border-radius:8px;margin-bottom:10px;background:var(--water);-webkit-touch-callout:default}
+.name{overflow-wrap:anywhere;font-weight:600}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;-webkit-user-select:text;user-select:text}
+.card .row{display:flex;gap:10px;margin-top:14px}
+textarea{font:inherit;color:inherit;width:100%;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:92px;display:block;margin-bottom:12px}
+.stack{display:grid;gap:12px}
+.list{border-top:1px solid var(--line)}
+.list button{justify-content:flex-start;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:15px 28px 15px 0;position:relative;display:block}
+.list button::after{content:"";position:absolute;right:6px;top:50%;width:10px;height:10px;border:solid var(--soft);border-width:2.5px 2.5px 0 0;transform:translateY(-50%) rotate(45deg)}
+.list small{display:block;font-weight:400}
+#guide{position:fixed;inset:0;background:var(--water);overflow:auto;padding:max(18px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));z-index:5}
+#guide .in{min-height:100%;display:flex;flex-direction:column}
+#gHead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#gHead button{width:auto;min-height:44px}
+#gStep{flex:1;padding:30px 0;font-size:22px;line-height:1.4}
+#gStep h2{font-size:32px;margin-bottom:18px}
+#gStep .copy{margin-top:22px;font-size:18px}
+#gStep input{font-size:15px;width:100%;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+#gStep b{background:var(--paper);border-radius:6px;padding:1px 8px}
+#gStep p+p{margin-top:14px}
+#msg{position:fixed;left:20px;right:20px;bottom:max(20px,env(safe-area-inset-bottom));background:var(--ink);color:var(--water);padding:16px 18px;border-radius:12px;visibility:hidden;text-align:center;z-index:9}
+#msg.on{visibility:visible}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <h1>Ferry</h1><small id="who" role="status">Connecting to your PC</small>
+  <div class="two" id="sendBtns">
+    <button class="main" id="photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5.5-5 3.5 3 3-2.5 4.5 4"/></svg>Send photos</button>
+    <button class="main" id="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5"/></svg>Send files</button>
+  </div>
+  <div id="prog" hidden><span id="progText"></span><progress id="bar" max="1" value="0"></progress></div>
+  <input type="file" id="fPhotos" accept="image/*,video/*" multiple hidden>
+  <input type="file" id="fFiles" multiple hidden>
+</div></div>
+
+<div class="body"><div class="in">
+  <section id="wait" hidden><h2>From your PC</h2><div id="items"></div></section>
+
+  <section><h2>Send a message or link</h2>
+    <textarea id="text" aria-label="Message or link" placeholder="Type or paste here"></textarea>
+    <div class="stack">
+      <button class="main" id="tSend">Send to PC</button>
+      <button id="tOpen" hidden>Open this link on my PC</button>
+      <button id="tGet">Get what I copied on my PC</button>
+    </div>
+  </section>
+
+  <section><h2>Make it faster</h2>
+    <p style="margin-bottom:12px"><small>Set these up once in Apple's Shortcuts app. Each guide goes one step at a time.</small></p>
+    <div class="list" id="guides"></div>
+  </section>
+</div></div>
+
+<div id="guide" role="dialog" aria-modal="true" aria-labelledby="gCount" hidden><div class="in">
+  <div id="gHead"><small id="gCount" tabindex="-1"></small><button id="gClose">Close</button></div>
+  <div id="gStep"></div>
+  <div class="two"><button id="gBack">Back</button><button class="main" id="gNext" style="min-height:54px;font-size:19px">Next</button></div>
+</div></div>
+<div id="msg" role="alert"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (t, p = {}, ...k) => { const n = Object.assign(document.createElement(t), p); n.append(...k.filter(x => x != null)); return n };
+const base = location.pathname.replace(/\/?$/, '/');
+const lost = 'Can\'t reach your PC. Check that Ferry is open there and this phone is on the same Wi-Fi.';
+let msgT, last = '', host = '', addr = location.origin + base, byName = false;
+const msg = m => { $('msg').textContent = m; $('msg').className = 'on'; clearTimeout(msgT); msgT = setTimeout(() => $('msg').className = '', 4500) };
+const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
+const linkIn = s => s.match(/https?:\/\/[^\s<>"]+/)?.[0];
+
+// Safari only offers its clipboard API on https pages, so copy the older way.
+function copy(s) {
+  const t = el('textarea', { value: s, readOnly: true });
+  t.style.cssText = 'position:fixed;top:0;opacity:0;font-size:16px';
+  document.body.append(t); t.select(); t.setSelectionRange(0, s.length);
+  const ok = document.execCommand('copy'); t.remove(); return ok;
+}
+async function post(path, data) {
+  try {
+    const r = await fetch(base + path, { method: 'POST', body: new URLSearchParams(data) }), t = (await r.text()).trim();
+    if (t) msg(t);
+    return r.ok;
+  } catch { msg(lost) }
+}
+
+// ----- sending -----
+function up(f, n, of) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', base + 'upload?name=' + encodeURIComponent(f.name));
+    x.upload.onprogress = e => $('bar').value = (n - 1 + e.loaded / (e.total || 1)) / of;
+    $('progText').textContent = of > 1 ? `Sending ${n} of ${of}` : 'Sending';
+    x.onload = () => x.status === 200 ? ok() : no(new Error(x.responseText));
+    x.onerror = () => no(new Error('The connection dropped. Keep this page open while things send.'));
+    x.send(f);
+  });
+}
+async function send(e) {
+  const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
+  $('sendBtns').hidden = true; $('prog').hidden = false; $('bar').value = 0;
+  let done = 0, err;
+  for (const f of fs) { try { await up(f, done + 1, fs.length); done++ } catch (x) { err = x; break } }
+  $('sendBtns').hidden = false; $('prog').hidden = true;
+  msg(err ? `${done} of ${fs.length} sent. ${err.message}` : done === 1 ? 'Sent to your PC' : `All ${done} sent to your PC`);
+}
+$('photos').onclick = () => $('fPhotos').click(); $('files').onclick = () => $('fFiles').click();
+$('fPhotos').onchange = $('fFiles').onchange = send;
+
+// ----- collecting -----
+const done = i => post('done', { id: i.id }).then(load);
+function draw(items) {
+  $('wait').hidden = !items.length;
+  $('items').replaceChildren(...items.map(i => {
+    const clear = el('button', { textContent: 'Done', onclick: () => done(i) });
+    if (i.kind === 'text') {
+      const l = linkIn(i.text);
+      return el('div', { className: 'card' }, el('p', { className: 'text', textContent: i.text }), el('div', { className: 'row' },
+        l ? el('a', { className: 'btn main', textContent: 'Open', href: l, target: '_blank', rel: 'noopener noreferrer' }) : null,
+        el('button', { className: l ? '' : 'main', textContent: 'Copy', onclick: () => msg(copy(i.text) ? 'Copied' : 'Press and hold the text to copy it') }), clear));
+    }
+    const u = base + 'get/' + i.id, photo = i.kind === 'photo';
+    return el('div', { className: 'card' },
+      photo ? el('img', { src: u + '?view=1', alt: i.name }) : i.kind === 'video' ? el('video', { src: u + '?view=1#t=0.1', controls: true, playsInline: true, preload: 'metadata' }) : null,
+      photo ? el('p', { textContent: 'Press and hold the picture, then tap "Save to Photos".' }) : el('p', { className: 'name', textContent: i.name }),
+      photo ? null : el('small', { textContent: size(i.size) + (i.taken ? ', saved' : '') }),
+      el('div', { className: 'row' }, el('a', { className: 'btn' + (photo ? '' : ' main'), textContent: photo ? 'Save to Files' : 'Save', href: u }), clear));
+  }));
+}
+async function load() {
+  try {
+    const r = await fetch(base + 'state');
+    if (r.status === 403) { $('who').textContent = 'Not connected. Scan the code in Ferry on your PC again.'; return }
+    const s = await r.json(), k = JSON.stringify(s.items);
+    $('who').textContent = 'Connected to ' + s.pc;
+    $('tGet').hidden = !s.clip;
+    if (k !== last) { last = k; draw(s.items) }
+    if (!host) { host = s.pc; tryName() }
+  } catch { $('who').textContent = lost }
+}
+
+// ----- text -----
+$('text').oninput = () => $('tOpen').hidden = !linkIn($('text').value);
+const wipe = ok => { if (ok) { $('text').value = ''; $('tOpen').hidden = true } };
+$('tSend').onclick = async () => { if (!$('text').value.trim()) return $('text').focus(); wipe(await post('text?copy=1', { text: $('text').value })) };
+$('tOpen').onclick = async () => wipe(await post('open', { url: $('text').value }));
+$('tGet').onclick = async () => {
+  try {
+    const r = await fetch(base + 'clip'), t = await r.text();
+    if (!r.ok) return msg(t.trim());
+    if (!t) return msg('There\'s no text copied on your PC');
+    $('text').value = t; $('text').oninput();
+    msg('Here it is. Press and hold the text to copy it.');
+  } catch { msg(lost) }
+};
+
+// ----- step-by-step guides -----
+const A = p => ({ copy: p });
+const newOne = name => [['Open Shortcuts', `Tap the button to start a new shortcut, then come back here.`, { open: 1 }], ['Name it', `Tap the name at the top, choose Rename, and call it <b>${name}</b>.`]];
+const share = ['Put it in the Share menu', 'Tap the <b>i</b> button and turn on <b>Show in Share Sheet</b>. Then tap Done.'];
+const wifi = ['Allow it once', 'The first time, your iPhone may ask to connect to devices on your network. Tap Allow.'];
+const G = [
+  { h: 'Send from the Share menu', d: 'Share a photo from any app straight to your PC', s: [...newOne('Send to PC'), share,
+    ['Add a repeat', 'Search for the action <b>Repeat with Each</b> and add it. It should say "Shortcut Input".'],
+    ['Add the sending part', 'Search for <b>Get Contents of URL</b> and drag it inside the repeat. Copy this address and paste it in the URL spot.', A('share')],
+    ['Change two options', 'Tap the arrow on that action to open its options. Set Method to <b>POST</b>. Set Request Body to <b>Form</b>.'],
+    ['Attach the photo', 'Tap Add new field and choose <b>File</b>. For Key, type <b>file</b>. For the value, choose <b>Repeat Item</b>.'],
+    wifi, ['That\'s it', 'Open a photo, tap Share, and choose <b>Send to PC</b>.']] },
+  { h: 'Save photos automatically', d: 'Photos waiting on your PC save themselves when you get home', s: [...newOne('Get from PC'),
+    ['Ask how many are waiting', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('photos/count')],
+    ['Add a repeat', 'Add the action <b>Repeat</b>. Press and hold its number, tap Select Variable, and pick <b>Contents of URL</b>.'],
+    ['Get each photo', 'Inside the repeat, add another <b>Get Contents of URL</b> and paste in this address.', A('photos/next')],
+    ['Save it', 'Under that, still inside the repeat, add <b>Save to Photo Album</b>. Then tap Done.'],
+    ['Make it automatic', 'In Shortcuts, open the <b>Automation</b> tab, tap +, and choose <b>Wi-Fi</b>. Pick your home network, choose <b>Run Immediately</b>, and select <b>Get from PC</b>.'],
+    wifi, ['That\'s it', 'It runs whenever your iPhone joins your Wi-Fi. You can also tap the shortcut any time.']] },
+  { h: 'Open a web page on your PC', d: 'Start reading here, finish there', s: [...newOne('Open on PC'), share,
+    ['Add the sending part', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('open')],
+    ['Change two options', 'Open its options with the arrow. Set Method to <b>POST</b> and Request Body to <b>Form</b>.'],
+    ['Attach the page', 'Tap Add new field and choose <b>Text</b>. For Key, type <b>url</b>. For the value, choose <b>Shortcut Input</b>.'],
+    wifi, ['That\'s it', 'In Safari, tap Share and choose <b>Open on PC</b>.']] },
+  { h: 'Copy on PC, paste on iPhone', d: 'One tap brings over what you copied', s: [...newOne('Copy from PC'),
+    ['Get the text', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('clip')],
+    ['Copy it here', 'Add the action <b>Copy to Clipboard</b>. Then tap Done.'],
+    wifi, ['That\'s it', 'Copy some text on your PC, run the shortcut, and paste. You can put it on your Home Screen or the Action button.']] }
+];
+let g = null, step = 0;
+function drawStep() {
+  const s = g.s[step], x = s[2];
+  $('gCount').textContent = `${g.h}, step ${step + 1} of ${g.s.length}`;
+  const body = el('p'); body.innerHTML = s[1]; // fixed text from this page only
+  const extra = !x ? null : x.open ? el('p', { className: 'copy' }, el('a', { className: 'btn main', textContent: 'Open Shortcuts', href: 'shortcuts://create-shortcut' }))
+    : el('div', { className: 'copy' }, el('input', { value: addr + x.copy, readOnly: true, ariaLabel: 'Address', onfocus: e => e.target.select() }),
+      el('button', { className: 'main', textContent: 'Copy address', onclick: e => { if (copy(addr + x.copy)) { e.target.textContent = 'Copied'; msg('Copied. Now paste it in Shortcuts.') } else msg('Press and hold the address to copy it') } }),
+      byName ? null : el('p', { style: 'margin-top:12px' }, el('small', { textContent: 'If this shortcut stops working one day, your PC\'s address changed. Come back here for the new one.' })));
+  $('gStep').replaceChildren(el('h2', { textContent: s[0] }), body, ...(extra ? [extra] : []));
+  $('gBack').style.visibility = step ? '' : 'hidden';
+  $('gNext').textContent = step === g.s.length - 1 ? 'Finish' : 'Next';
+  $('guide').scrollTop = 0; $('gCount').focus();
+}
+const closeGuide = () => { $('guide').hidden = true; document.body.style.overflow = ''; document.querySelectorAll('body>.top,body>.body').forEach(n => n.inert = false) };
+$('guides').append(...G.map(x => el('button', { onclick: () => { g = x; step = 0; $('guide').hidden = false; document.body.style.overflow = 'hidden'; document.querySelectorAll('body>.top,body>.body').forEach(n => n.inert = true); drawStep() } }, x.h, el('small', { textContent: x.d }))));
+$('gClose').onclick = closeGuide;
+$('gBack').onclick = () => { step--; drawStep() };
+$('gNext').onclick = () => { if (++step >= g.s.length) closeGuide(); else drawStep() };
+
+// A .local name keeps working if the router gives the PC a new address.
+async function tryName() {
+  try {
+    if (!/^[a-z0-9-]+$/i.test(host)) return;
+    const u = `http://${host.toLowerCase()}.local:${location.port}`, c = new AbortController();
+    setTimeout(() => c.abort(), 6000);
+    if (await (await fetch(u + '/ping', { signal: c.signal })).text() === 'ferry') { addr = u + base; byName = true; if (!$('guide').hidden) drawStep() }
+  } catch { }
+}
+load(); setInterval(() => { if (!document.hidden) load() }, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load() });
+</script>
+</body>
+</html>
