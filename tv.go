@@ -159,22 +159,55 @@ func (a *App) startTV(id, address string, again bool) error {
 	run, done := a.tv.run, make(chan struct{})
 	a.tv.in, a.tv.done, a.tv.proc, a.tv.now = in, done, cmd.Process, tvStatus{Status: "connecting", TV: t}
 	a.changedLocked()
-	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Again: again})
+	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Card: c.TVCard, Again: again})
 	go func() {
 		defer close(done)
 		in.Write(append(b, '\n'))
+		noPicture := false
 		for sc := bufio.NewScanner(out); sc.Scan(); {
 			var e tvEvent
-			if json.Unmarshal(sc.Bytes(), &e) == nil {
+			if json.Unmarshal(sc.Bytes(), &e) != nil {
+				continue
+			}
+			noPicture = c.TVCard && e.Event == "error" && e.Why == airplay.ErrCapture
+			if !noPicture {
 				a.tvEvent(run, e)
 			}
 		}
-		if err := cmd.Wait(); err != nil {
+		err := cmd.Wait()
+		if err != nil {
 			log.Print("airplay: ", err)
 		}
-		a.tvEvent(run, tvEvent{Event: "ended"})
+		if noPicture || c.TVCard && err != nil {
+			a.withoutCard(run, t, again)
+		} else {
+			a.tvEvent(run, tvEvent{Event: "ended"})
+		}
 	}()
 	return nil
+}
+
+// withoutCard connects again after trouble that could be the graphics card's.
+func (a *App) withoutCard(run int, t airplay.TV, again bool) {
+	a.mu.Lock()
+	stopped := run != a.tv.run
+	a.mu.Unlock()
+	if stopped {
+		return
+	}
+	log.Print("trying the TV again without the graphics card")
+	if err := a.setConfig(func(c *Config) { c.TVCard = false }); err != nil {
+		log.Print(err)
+	}
+	address := ""
+	if t.ID == "" {
+		address = t.IP
+	}
+	go func() {
+		if err := a.startTV(t.ID, address, again); err != nil {
+			log.Print(err)
+		}
+	}()
 }
 
 func (a *App) tvEvent(run int, e tvEvent) {

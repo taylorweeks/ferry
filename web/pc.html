@@ -218,7 +218,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
         <div class="empty" id="tvNone" hidden><h3>No TVs found</h3><p>Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn't listed" below.</p></div>
       </div>
     </div>
-    <div class="group" data-sets="tvSound,tvSmooth"></div>
+    <div class="group" data-sets="tvSound,tvSmooth,tvCard"></div>
     <details id="tvHelp"><summary>My TV isn't listed</summary><div><ul>
       <li>It needs to be an Apple TV or a TV with AirPlay, turned on, and on the same Wi-Fi as this PC.</li>
       <li>On an Apple TV, open Settings, then "AirPlay and HomeKit". Turn AirPlay on and set "Allow Access" to "Anyone on the Same Network".</li>
@@ -394,6 +394,7 @@ const sets = {
   jpg: ['Turn iPhone photos into JPGs', 'JPGs open everywhere. The originals are kept too, in "HEIC originals". Leave this window open while it works.'],
   tvSound: ['Play sound on the TV', 'It keeps playing on this PC too, so turn this PC\'s volume down if you hear it twice.'],
   tvSmooth: ['Smoother motion', 'Better for video and games. It makes this PC work harder. Changes apply the next time you connect.'],
+  tvCard: ['Use the graphics card', 'Easier on this PC. Turn it off if the picture on the TV looks wrong.'],
   clip: ['Share copy and paste', 'Lets your iPhone read what you copied here, and paste here. Turn it off if you copy passwords.']
 };
 function drawSettings() {
@@ -496,8 +497,8 @@ async function follow() {
       if (!r.ok) throw 0;
       S = await r.json();
     } catch {
+      if ($('status').textContent !== 'Ferry is closed') toast('Ferry has closed. Open it again to keep going.');
       $('status').textContent = 'Ferry is closed'; $('status').className = '';
-      toast('Ferry has closed. Open it again to keep going.');
       await new Promise(f => setTimeout(f, 3000));
       if (S) S.v = '';
       continue;

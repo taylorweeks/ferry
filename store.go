@@ -38,13 +38,14 @@ type Settings struct {
 	StartMenu bool   `json:"startMenu"`
 	TVSound   bool   `json:"tvSound"`
 	TVSmooth  bool   `json:"tvSmooth"`
+	TVCard    bool   `json:"tvCard"`
 }
 
 // toggle finds the switch that the window calls name.
 func (s *Settings) toggle(name string) *bool {
 	return map[string]*bool{
 		"jpg": &s.JPG, "clip": &s.Clip, "notify": &s.Notify, "rightMenu": &s.RightMenu, "startup": &s.Startup,
-		"startMenu": &s.StartMenu, "tvSound": &s.TVSound, "tvSmooth": &s.TVSmooth,
+		"startMenu": &s.StartMenu, "tvSound": &s.TVSound, "tvSmooth": &s.TVSmooth, "tvCard": &s.TVCard,
 	}[name]
 }
 
@@ -58,7 +59,7 @@ func dataDir() string {
 
 func loadConfig() (Config, error) {
 	home, _ := os.UserHomeDir()
-	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, Folder: filepath.Join(home, "Downloads", "Ferry")}}
+	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, TVCard: true, Folder: filepath.Join(home, "Downloads", "Ferry")}}
 	b, err := os.ReadFile(filepath.Join(dataDir(), "config.json"))
 	if err == nil {
 		if e := json.Unmarshal(b, &c); e != nil {

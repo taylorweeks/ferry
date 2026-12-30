@@ -41,7 +41,7 @@ func TestRate(t *testing.T) {
 	step := func(took time.Duration, times int) int {
 		for range times {
 			now = now.Add(rateInterval)
-			r.wrote(took, now)
+			r.wrote(20000, took, now)
 		}
 		return r.now
 	}
@@ -53,6 +53,10 @@ func TestRate(t *testing.T) {
 	}
 	if got := step(50*time.Millisecond, 20); got != minimumKbps {
 		t.Errorf("slow network: %d", got)
+	}
+	r.now = 2000
+	if r.wrote(300000, 50*time.Millisecond, now.Add(time.Second)); r.now < 2000 {
+		t.Errorf("a big picture on a fast network: %d", r.now)
 	}
 	if got := step(time.Millisecond, 100); got != 4000 {
 		t.Errorf("after it recovers: %d", got)

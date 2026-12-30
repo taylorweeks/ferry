@@ -38,6 +38,7 @@ type Options struct {
 	Creds  string `json:"creds"` // where pairings are kept
 	Sound  bool   `json:"sound"`
 	Smooth bool   `json:"smooth"` // 60 pictures a second instead of 30
+	Card   bool   `json:"card"`   // use the graphics card
 	Again  bool   `json:"again"`  // pair again, because the TV was reset
 }
 
@@ -249,7 +250,7 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			if video != nil { // setup was retried
 				return nil
 			}
-			if video, err = core.StartVideo(ctx, w, h, fps); err != nil {
+			if video, err = core.StartVideo(ctx, w, h, fps, s.opt.Card); err != nil {
 				return fail(ErrCapture, err)
 			}
 			return nil

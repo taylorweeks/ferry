@@ -1,9 +1,5 @@
-#define COBJMACROS
-#include <windows.h>
+#include "video_windows.h"
 #include <initguid.h>
-#include <mfapi.h>
-#include <mferror.h>
-#include <mfidl.h>
 #include <mftransform.h>
 // Older MinGW headers define this struct twice; give one copy another name.
 #define CodecAPIEventData dt_CodecAPIEventData
@@ -11,7 +7,7 @@
 #undef CodecAPIEventData
 #include <codecapi.h>
 #include <oleauto.h>
-#include <stdint.h>
+#include <timeapi.h>
 #include <stdlib.h>
 
 // CLSID_CMSH264EncoderMFT from wmcodecdsp.h. That header pulls in legacy
@@ -21,292 +17,415 @@ static const GUID dt_CMSH264EncoderMFT = {0x6ca50344, 0x051a, 0x4ded, {0x97, 0x7
 // Not in every MinGW import library.
 static const GUID dt_IID_ICodecAPI = {0x901db4c7, 0x31ce, 0x41a2, {0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda}};
 static const GUID dt_AVEncCommonMeanBitRate = {STATIC_CODECAPI_AVEncCommonMeanBitRate};
+static const GUID dt_AVEncCommonBufferSize = {STATIC_CODECAPI_AVEncCommonBufferSize};
 static const GUID dt_AVEncVideoForceKeyFrame = {STATIC_CODECAPI_AVEncVideoForceKeyFrame};
 static const GUID dt_AVLowLatencyMode = {STATIC_CODECAPI_AVLowLatencyMode};
 static const GUID dt_AVEncCommonRateControlMode = {STATIC_CODECAPI_AVEncCommonRateControlMode};
 static const GUID dt_AVEncMPVGOPSize = {STATIC_CODECAPI_AVEncMPVGOPSize};
 static const GUID dt_AVEncMPVDefaultBPictureCount = {STATIC_CODECAPI_AVEncMPVDefaultBPictureCount};
 
-typedef struct {
-    HDC dc;
-    HBITMAP bitmap;
-    HGDIOBJ previous;
-    BYTE *pixels;
-} DTSurface;
+// "N" editions of Windows can lack Media Foundation. Loading it here instead of
+// linking to it lets the rest of Ferry work there.
+#define DT_FUNCTIONS(use) use(MFStartup) use(MFShutdown) use(MFCreateSample) use(MFCreateMemoryBuffer) \
+    use(MFCreateMediaType) use(MFCreateAttributes) use(MFCreateDXGIDeviceManager) use(MFCreateVideoSampleAllocatorEx) use(MFTEnumEx)
+#define DT_DECLARE(name) __typeof__(&name) name;
+static struct { DT_FUNCTIONS(DT_DECLARE) } mf;
 
-typedef struct DTVideo {
+static HRESULT dt_load(void) {
+    HMODULE dll = LoadLibraryExW(L"mfplat.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll) return HRESULT_FROM_WIN32(GetLastError());
+#define DT_FIND(name) if (!(mf.name = (__typeof__(&name))(void *)GetProcAddress(dll, #name))) return E_NOTIMPL;
+    DT_FUNCTIONS(DT_FIND)
+    return S_OK;
+}
+
+#define DT_PICTURES 3
+#define DT_OUTPUT_WAIT 10 // ms
+
+typedef struct {
+    DTScreen screen;
+    int width, height, fps, bitrate, gop;
+    BOOL com, loaded, started;
+
     IMFTransform *encoder;
     ICodecAPI *controls;
-    BOOL mf_started;
-    int width, height, fps;
-    HDC screen;
-    DTSurface target;
-    DTSurface full; // the whole screen, when it is exactly twice the picture size
+    DWORD in, out; // stream numbers
+
+    // Encoders on the graphics card say when they want a picture or have one.
+    IMFMediaEventGenerator *events;
+    IMFDXGIDeviceManager *manager;
+    IMFVideoSampleAllocatorEx *textures;
+    int wanted, ready, inside;
+
+    // The encoder on the processor takes pictures from memory.
+    IMFMediaBuffer *pictures[DT_PICTURES];
+    IMFMediaBuffer *picture; // the latest of them
+
     BYTE *encoded;
     size_t capacity;
     BYTE *configuration;
     UINT32 configuration_size;
 } DTVideo;
 
-static BOOL dt_surface_open(DTSurface *surface, HDC screen, int width, int height) {
-    BITMAPINFO info = {0};
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -height;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    surface->dc = CreateCompatibleDC(screen);
-    if (!surface->dc) return FALSE;
-    surface->bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, (void **)&surface->pixels, NULL, 0);
-    if (!surface->bitmap) return FALSE;
-    surface->previous = SelectObject(surface->dc, surface->bitmap);
-    return TRUE;
+static HRESULT dt_set(DTVideo *v, const GUID *key, VARTYPE kind, UINT32 value) {
+    if (!v->controls) return E_NOINTERFACE;
+    VARIANT setting = { .vt = kind };
+    if (kind == VT_BOOL) V_BOOL(&setting) = value ? VARIANT_TRUE : VARIANT_FALSE;
+    else V_UI4(&setting) = value;
+    return ICodecAPI_SetValue(v->controls, key, &setting);
 }
 
-static void dt_surface_close(DTSurface *surface) {
-    if (surface->previous) SelectObject(surface->dc, surface->previous);
-    if (surface->bitmap) DeleteObject(surface->bitmap);
-    if (surface->dc) DeleteDC(surface->dc);
+int32_t dt_video_bitrate(DTVideo *v, int bits) {
+    return dt_set(v, &dt_AVEncCommonMeanBitRate, VT_UI4, (UINT32)bits);
 }
 
-static HRESULT dt_video_set(DTVideo *video, const GUID *key, UINT32 value) {
-    if (!video->controls) return E_NOINTERFACE;
-    VARIANT setting = {0};
-    V_VT(&setting) = VT_UI4;
-    V_UI4(&setting) = value;
-    return ICodecAPI_SetValue(video->controls, key, &setting);
+int32_t dt_video_keyframe(DTVideo *v) {
+    return dt_set(v, &dt_AVEncVideoForceKeyFrame, VT_UI4, 1);
 }
 
-int32_t dt_video_bitrate(DTVideo *video, int bits) {
-    return dt_video_set(video, &dt_AVEncCommonMeanBitRate, (UINT32)bits);
-}
-
-int32_t dt_video_keyframe(DTVideo *video) {
-    return dt_video_set(video, &dt_AVEncVideoForceKeyFrame, 1);
-}
-
-void dt_video_close(DTVideo *video) {
-    if (!video) return;
-    dt_surface_close(&video->full);
-    dt_surface_close(&video->target);
-    if (video->screen) ReleaseDC(NULL, video->screen);
-    if (video->controls) ICodecAPI_Release(video->controls);
-    if (video->encoder) {
-        IMFTransform_ProcessMessage(video->encoder, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-        IMFTransform_Release(video->encoder);
-    }
-    if (video->mf_started) MFShutdown();
-    CoUninitialize();
-    free(video->encoded);
-    if (video->configuration) CoTaskMemFree(video->configuration);
-    free(video);
-}
-
-static HRESULT dt_video_media_type(DTVideo *video, BOOL output, int bitrate) {
-    IMFMediaType *type = NULL;
-    HRESULT hr = MFCreateMediaType(&type);
+static HRESULT dt_type(DTVideo *v, BOOL output, BOOL colors, IMFMediaType **type) {
+    HRESULT hr = mf.MFCreateMediaType(type);
     if (FAILED(hr)) return hr;
-    hr = IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
-    if (SUCCEEDED(hr)) hr = IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, output ? &MFVideoFormat_H264 : &MFVideoFormat_NV12);
-    if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT64(type, &MF_MT_FRAME_SIZE, ((UINT64)video->width << 32) | (UINT32)video->height);
-    if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT64(type, &MF_MT_FRAME_RATE, ((UINT64)video->fps << 32) | 1);
-    if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT64(type, &MF_MT_PIXEL_ASPECT_RATIO, (1ULL << 32) | 1);
-    if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT32(type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    if (output) {
-        if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT32(type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
-        if (SUCCEEDED(hr)) hr = IMFMediaType_SetUINT32(type, &MF_MT_AVG_BITRATE, bitrate);
-        if (SUCCEEDED(hr)) hr = IMFTransform_SetOutputType(video->encoder, 0, type, 0);
-    } else if (SUCCEEDED(hr)) {
-        hr = IMFTransform_SetInputType(video->encoder, 0, type, 0);
+    IMFMediaType *t = *type;
+    IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+    IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, output ? &MFVideoFormat_H264 : &MFVideoFormat_NV12);
+    IMFMediaType_SetUINT64(t, &MF_MT_FRAME_SIZE, ((UINT64)v->width << 32) | (UINT32)v->height);
+    IMFMediaType_SetUINT64(t, &MF_MT_FRAME_RATE, ((UINT64)v->fps << 32) | 1);
+    IMFMediaType_SetUINT64(t, &MF_MT_PIXEL_ASPECT_RATIO, (1ULL << 32) | 1);
+    IMFMediaType_SetUINT32(t, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    if (colors) { // how to turn the picture back into them
+        IMFMediaType_SetUINT32(t, &MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+        IMFMediaType_SetUINT32(t, &MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+        IMFMediaType_SetUINT32(t, &MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+        IMFMediaType_SetUINT32(t, &MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     }
-    IMFMediaType_Release(type);
+    if (output) {
+        IMFMediaType_SetUINT32(t, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+        IMFMediaType_SetUINT32(t, &MF_MT_AVG_BITRATE, v->bitrate);
+    }
+    return S_OK;
+}
+
+static void dt_encoder_close(DTVideo *v) {
+    if (v->encoder && v->started) {
+        IMFTransform_ProcessMessage(v->encoder, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        IMFTransform_ProcessMessage(v->encoder, MFT_MESSAGE_COMMAND_FLUSH, 0);
+    }
+    v->started = FALSE;
+    if (v->textures) IMFVideoSampleAllocatorEx_UninitializeSampleAllocator(v->textures);
+    RELEASE(v->textures);
+    IMFShutdown *shutdown = NULL; // encoders on the graphics card need this
+    if (v->events && SUCCEEDED(IMFTransform_QueryInterface(v->encoder, &IID_IMFShutdown, (void **)&shutdown))) IMFShutdown_Shutdown(shutdown);
+    RELEASE(shutdown);
+    RELEASE(v->events);
+    RELEASE(v->controls);
+    RELEASE(v->encoder);
+    v->wanted = v->ready = v->inside = 0;
+}
+
+// Sets up an encoder that was just created.
+static HRESULT dt_encoder_start(DTVideo *v) {
+    HRESULT hr = S_OK;
+    IMFAttributes *about = NULL;
+    if (v->manager) {
+        hr = IMFTransform_GetAttributes(v->encoder, &about);
+        if (SUCCEEDED(hr)) hr = IMFAttributes_SetUINT32(about, &MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+        if (SUCCEEDED(hr)) IMFAttributes_SetUINT32(about, &MF_LOW_LATENCY, TRUE);
+        RELEASE(about);
+        if (SUCCEEDED(hr)) hr = IMFTransform_QueryInterface(v->encoder, &IID_IMFMediaEventGenerator, (void **)&v->events);
+        if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(v->encoder, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)v->manager);
+        if (FAILED(hr)) return hr;
+        if (FAILED(IMFTransform_GetStreamIDs(v->encoder, 1, &v->in, 1, &v->out))) v->in = v->out = 0;
+    }
+    IMFTransform_QueryInterface(v->encoder, &dt_IID_ICodecAPI, (void **)&v->controls);
+    dt_set(v, &dt_AVLowLatencyMode, VT_BOOL, TRUE);
+    dt_set(v, &dt_AVEncCommonRateControlMode, VT_UI4, eAVEncCommonRateControlMode_CBR);
+    dt_set(v, &dt_AVEncCommonMeanBitRate, VT_UI4, v->bitrate);
+    dt_set(v, &dt_AVEncCommonBufferSize, VT_UI4, v->bitrate / 8 / 4); // a quarter second, so no picture is huge
+    dt_set(v, &dt_AVEncMPVGOPSize, VT_UI4, v->gop);
+    dt_set(v, &dt_AVEncMPVDefaultBPictureCount, VT_UI4, 0);
+
+    IMFMediaType *output = NULL, *input = NULL;
+    hr = E_FAIL;
+    for (int colors = 1; colors >= 0 && FAILED(hr); colors--) { // some encoders refuse those
+        RELEASE(input);
+        RELEASE(output);
+        hr = dt_type(v, TRUE, colors, &output);
+        if (SUCCEEDED(hr)) hr = dt_type(v, FALSE, colors, &input);
+        if (SUCCEEDED(hr)) hr = IMFTransform_SetOutputType(v->encoder, v->out, output, 0);
+        if (SUCCEEDED(hr)) hr = IMFTransform_SetInputType(v->encoder, v->in, input, 0);
+    }
+    if (SUCCEEDED(hr) && v->manager) {
+        hr = mf.MFCreateVideoSampleAllocatorEx(&IID_IMFVideoSampleAllocatorEx, (void **)&v->textures);
+        if (SUCCEEDED(hr)) hr = IMFVideoSampleAllocatorEx_SetDirectXManager(v->textures, (IUnknown *)v->manager);
+        if (SUCCEEDED(hr)) hr = mf.MFCreateAttributes(&about, 1);
+        if (SUCCEEDED(hr)) hr = IMFAttributes_SetUINT32(about, &MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET);
+        if (SUCCEEDED(hr)) hr = IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(v->textures, 2, 10, about, input);
+        RELEASE(about);
+    }
+    RELEASE(input);
+    RELEASE(output);
+    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(v->encoder, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    v->started = SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(v->encoder, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     return hr;
 }
 
-DTVideo *dt_video_open(int width, int height, int fps, int bitrate, int gop, int32_t *status) {
-    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (FAILED(hr)) {
-        *status = hr;
-        return NULL;
+// Uses the first encoder on the graphics card that accepts this work.
+static HRESULT dt_encoder_card(DTVideo *v) {
+    UINT token;
+    HRESULT hr = mf.MFCreateDXGIDeviceManager(&token, &v->manager);
+    if (SUCCEEDED(hr)) hr = IMFDXGIDeviceManager_ResetDevice(v->manager, (IUnknown *)v->screen.device, token);
+    if (FAILED(hr)) return hr;
+    MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 }, out = { MFMediaType_Video, MFVideoFormat_H264 };
+    IMFActivate **found = NULL;
+    UINT32 count = 0;
+    hr = mf.MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &out, &found, &count);
+    if (FAILED(hr)) return hr;
+    hr = MF_E_TOPO_CODEC_NOT_FOUND;
+    for (UINT32 i = 0; i < count; i++) {
+        if (FAILED(hr)) {
+            hr = IMFActivate_ActivateObject(found[i], &IID_IMFTransform, (void **)&v->encoder);
+            if (SUCCEEDED(hr)) hr = dt_encoder_start(v);
+            if (FAILED(hr)) dt_encoder_close(v);
+        }
+        RELEASE(found[i]);
     }
-    DTVideo *video = calloc(1, sizeof(*video));
-    if (!video) {
-        CoUninitialize();
+    CoTaskMemFree(found);
+    return hr;
+}
+
+void dt_video_close(DTVideo *v) {
+    if (!v) return;
+    dt_encoder_close(v);
+    for (int i = 0; i < DT_PICTURES; i++) RELEASE(v->pictures[i]);
+    RELEASE(v->manager);
+    dt_screen_close(&v->screen);
+    if (v->loaded) mf.MFShutdown();
+    timeEndPeriod(1);
+    if (v->com) CoUninitialize();
+    free(v->encoded);
+    CoTaskMemFree(v->configuration);
+    free(v);
+}
+
+// read_card and encode_card choose where each half of the work happens.
+DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
+        int32_t *status, const char **stage) {
+    DTVideo *v = calloc(1, sizeof(*v));
+    if (!v) {
+        *stage = "make room for the screen";
         *status = E_OUTOFMEMORY;
         return NULL;
     }
-    video->width = width;
-    video->height = height;
-    video->fps = fps;
-    hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    if (FAILED(hr)) goto fail;
-    video->mf_started = TRUE;
-    hr = CoCreateInstance(&dt_CMSH264EncoderMFT, NULL, CLSCTX_INPROC_SERVER,
-        &IID_IMFTransform, (void **)&video->encoder);
-    if (FAILED(hr)) goto fail;
-    IMFTransform_QueryInterface(video->encoder, &dt_IID_ICodecAPI, (void **)&video->controls);
-    if (video->controls) {
-        VARIANT low_latency = {0};
-        V_VT(&low_latency) = VT_BOOL;
-        V_BOOL(&low_latency) = VARIANT_TRUE;
-        ICodecAPI_SetValue(video->controls, &dt_AVLowLatencyMode, &low_latency);
-        dt_video_set(video, &dt_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
-        dt_video_set(video, &dt_AVEncMPVGOPSize, gop);
-        dt_video_set(video, &dt_AVEncMPVDefaultBPictureCount, 0);
+    v->width = width;
+    v->height = height;
+    v->fps = fps;
+    v->bitrate = bitrate;
+    v->gop = gop;
+    timeBeginPeriod(1); // so that short waits are short
+    *stage = "start Media Foundation";
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    v->com = SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) hr = dt_load();
+    if (SUCCEEDED(hr)) hr = mf.MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    v->loaded = SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) {
+        *stage = "read the screen";
+        hr = dt_screen_open(&v->screen, read_card, width, height);
     }
-    hr = dt_video_media_type(video, TRUE, bitrate);
-    if (SUCCEEDED(hr)) hr = dt_video_media_type(video, FALSE, bitrate);
-    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(video->encoder, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(video->encoder, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-    if (FAILED(hr)) goto fail;
-
-    SetProcessDPIAware();
-    video->screen = GetDC(NULL);
-    if (!video->screen) {
-        hr = E_FAIL;
-        goto fail;
+    if (SUCCEEDED(hr)) {
+        *stage = "start the video encoder";
+        if (encode_card) {
+            hr = dt_encoder_card(v);
+        } else {
+            hr = CoCreateInstance(&dt_CMSH264EncoderMFT, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&v->encoder);
+            if (SUCCEEDED(hr)) hr = dt_encoder_start(v);
+        }
     }
-    if (!dt_surface_open(&video->target, video->screen, width, height)) {
-        hr = E_OUTOFMEMORY;
-        goto fail;
-    }
-    SetStretchBltMode(video->target.dc, HALFTONE);
-    return video;
-
-fail:
+    if (SUCCEEDED(hr)) return v;
     *status = hr;
-    dt_video_close(video);
+    dt_video_close(v);
     return NULL;
 }
 
-#include "nv12.h"
-
-// Prepares a bitmap for the whole screen. Returns FALSE to use GDI scaling.
-static BOOL dt_video_full(DTVideo *video) {
-    if (!video->full.dc) dt_surface_open(&video->full, video->screen, video->width * 2, video->height * 2);
-    return video->full.pixels != NULL;
-}
-
-static BOOL dt_video_screen(DTVideo *video) {
-    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    if (sw <= 0 || sh <= 0) return FALSE;
-    int w = video->width, h = video->height;
-    if (w * sh > h * sw) w = h * sw / sh;
-    else h = w * sh / sw;
-    int x = (video->width - w) / 2, y = (video->height - h) / 2;
-    if (x || y) PatBlt(video->target.dc, 0, 0, video->width, video->height, BLACKNESS);
-    // CAPTUREBLT can disturb the local pointer on virtual display drivers.
-    // Copy the desktop normally and draw the cursor only into our own bitmap.
-    if (sw == video->width && sh == video->height) {
-        if (!BitBlt(video->target.dc, 0, 0, w, h, video->screen, 0, 0, SRCCOPY)) return FALSE;
-    } else if (sw == 2 * video->width && sh == 2 * video->height && dt_video_full(video)) {
-        if (!BitBlt(video->full.dc, 0, 0, sw, sh, video->screen, 0, 0, SRCCOPY)) return FALSE;
-        GdiFlush();
-        dt_half(video->full.pixels, video->target.pixels, video->width, video->height);
-    } else if (!StretchBlt(video->target.dc, x, y, w, h, video->screen, 0, 0, sw, sh, SRCCOPY)) {
-        return FALSE;
-    }
-    CURSORINFO cursor = { .cbSize = sizeof(cursor) };
-    if (GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) &&
-        cursor.ptScreenPos.x >= 0 && cursor.ptScreenPos.x < sw && cursor.ptScreenPos.y >= 0 && cursor.ptScreenPos.y < sh) {
-        ICONINFO icon;
-        if (GetIconInfo(cursor.hCursor, &icon)) {
-            DrawIconEx(video->target.dc, x + cursor.ptScreenPos.x * w / sw - (int)icon.xHotspot,
-                y + cursor.ptScreenPos.y * h / sh - (int)icon.yHotspot, cursor.hCursor,
-                0, 0, 0, NULL, DI_NORMAL);
-            if (icon.hbmMask) DeleteObject(icon.hbmMask);
-            if (icon.hbmColor) DeleteObject(icon.hbmColor);
+// Finds a picture buffer that the encoder has finished with.
+static HRESULT dt_picture(DTVideo *v, IMFMediaBuffer **buffer) {
+    for (int i = 0; i < DT_PICTURES; i++) {
+        IMFMediaBuffer **b = &v->pictures[i];
+        if (!*b) {
+            HRESULT hr = mf.MFCreateMemoryBuffer(v->width * v->height * 3 / 2, b);
+            if (SUCCEEDED(hr)) hr = IMFMediaBuffer_SetCurrentLength(*b, v->width * v->height * 3 / 2);
+            *buffer = *b;
+            return hr;
+        }
+        IMFMediaBuffer_AddRef(*b);
+        if (IMFMediaBuffer_Release(*b) == 1 && *b != v->picture) {
+            *buffer = *b;
+            return S_OK;
         }
     }
-    GdiFlush();
-    return TRUE;
+    return S_FALSE;
 }
 
-int32_t dt_video_input(DTVideo *video, int64_t pts, int64_t duration) {
-    int pixels = video->width * video->height;
-    DWORD bytes = pixels * 3 / 2;
+// Reads the screen, and reports if it looks different from last time.
+int32_t dt_video_grab(DTVideo *v, int *changed) {
+    BOOL different;
+    HRESULT hr = dt_screen_grab(&v->screen, &different);
+    if (hr == S_OK && different && !v->manager) {
+        IMFMediaBuffer *next = NULL;
+        BYTE *data;
+        hr = dt_picture(v, &next);
+        if (hr == S_OK) hr = IMFMediaBuffer_Lock(next, &data, NULL, NULL);
+        if (hr == S_OK) {
+            hr = dt_screen_memory(&v->screen, data);
+            IMFMediaBuffer_Unlock(next);
+        }
+        if (hr == S_OK) v->picture = next;
+        else different = FALSE;
+    }
+    *changed = different;
+    return hr;
+}
+
+// Notes what an encoder on the graphics card has asked for or finished.
+static HRESULT dt_events(DTVideo *v) {
+    IMFMediaEvent *event = NULL;
+    HRESULT hr;
+    while (SUCCEEDED(hr = IMFMediaEventGenerator_GetEvent(v->events, MF_EVENT_FLAG_NO_WAIT, &event))) {
+        MediaEventType kind = MEUnknown;
+        HRESULT status = S_OK;
+        IMFMediaEvent_GetType(event, &kind);
+        IMFMediaEvent_GetStatus(event, &status);
+        RELEASE(event);
+        if (FAILED(status)) return status;
+        if (kind == METransformNeedInput) v->wanted++;
+        if (kind == METransformHaveOutput) v->ready++;
+    }
+    return hr == MF_E_NO_EVENTS_AVAILABLE ? S_OK : hr;
+}
+
+// Gives the latest picture to the encoder. Returns 1 if it can't take one yet,
+// and 2 if there is nothing to show.
+int32_t dt_video_input(DTVideo *v, int64_t pts, int64_t duration) {
     IMFSample *sample = NULL;
+    HRESULT hr;
+    if (v->events) {
+        hr = dt_events(v);
+        if (FAILED(hr)) return hr;
+        if (!v->screen.scaler || v->screen.first) return 2;
+        if (!v->wanted) return S_FALSE;
+        hr = IMFVideoSampleAllocatorEx_AllocateSample(v->textures, &sample);
+        if (hr == MF_E_SAMPLEALLOCATOR_EMPTY) return S_FALSE;
+        IMFMediaBuffer *buffer = NULL;
+        IMFDXGIBuffer *dxgi = NULL;
+        ID3D11Texture2D *texture = NULL;
+        UINT index = 0;
+        DWORD bytes = 0;
+        if (SUCCEEDED(hr)) hr = IMFSample_GetBufferByIndex(sample, 0, &buffer);
+        if (SUCCEEDED(hr)) hr = IMFMediaBuffer_QueryInterface(buffer, &IID_IMFDXGIBuffer, (void **)&dxgi);
+        if (SUCCEEDED(hr)) hr = IMFDXGIBuffer_GetResource(dxgi, &IID_ID3D11Texture2D, (void **)&texture);
+        if (SUCCEEDED(hr)) hr = IMFDXGIBuffer_GetSubresourceIndex(dxgi, &index);
+        if (SUCCEEDED(hr)) hr = dt_screen_texture(&v->screen, texture, index);
+        if (hr == S_OK && SUCCEEDED(IMFMediaBuffer_GetMaxLength(buffer, &bytes))) IMFMediaBuffer_SetCurrentLength(buffer, bytes);
+        RELEASE(texture);
+        RELEASE(dxgi);
+        RELEASE(buffer);
+    } else {
+        if (!v->picture) return 2;
+        hr = mf.MFCreateSample(&sample);
+        if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(sample, v->picture);
+    }
+    if (hr == S_OK) hr = IMFSample_SetSampleTime(sample, pts);
+    if (hr == S_OK) hr = IMFSample_SetSampleDuration(sample, duration);
+    if (hr == S_OK) hr = IMFTransform_ProcessInput(v->encoder, v->in, sample, 0);
+    RELEASE(sample);
+    if (hr == S_OK && v->events) {
+        v->wanted--;
+        v->inside++;
+    }
+    return hr;
+}
+
+// Copies out one encoded picture.
+static HRESULT dt_take(DTVideo *v, IMFSample *sample, uint32_t *size, int64_t *pts) {
     IMFMediaBuffer *buffer = NULL;
     BYTE *data = NULL;
-    HRESULT hr = MFCreateSample(&sample);
-    if (SUCCEEDED(hr)) hr = MFCreateMemoryBuffer(bytes, &buffer);
-    if (SUCCEEDED(hr)) hr = IMFMediaBuffer_Lock(buffer, &data, NULL, NULL);
+    DWORD bytes = 0;
+    HRESULT hr = IMFSample_GetSampleTime(sample, pts);
+    if (SUCCEEDED(hr)) hr = IMFSample_ConvertToContiguousBuffer(sample, &buffer);
+    if (SUCCEEDED(hr)) hr = IMFMediaBuffer_Lock(buffer, &data, NULL, &bytes);
     if (SUCCEEDED(hr)) {
-        if (dt_video_screen(video)) dt_nv12(video->target.pixels, video->width, video->height, data);
-        else hr = E_FAIL;
+        if (bytes > v->capacity) {
+            free(v->encoded);
+            v->capacity = 0;
+            v->encoded = malloc(bytes);
+            if (v->encoded) v->capacity = bytes;
+            else hr = E_OUTOFMEMORY;
+        }
+        if (SUCCEEDED(hr)) {
+            memcpy(v->encoded, data, bytes);
+            *size = bytes;
+        }
         IMFMediaBuffer_Unlock(buffer);
     }
-    if (SUCCEEDED(hr)) hr = IMFMediaBuffer_SetCurrentLength(buffer, bytes);
-    if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(sample, buffer);
-    if (SUCCEEDED(hr)) hr = IMFSample_SetSampleTime(sample, pts);
-    if (SUCCEEDED(hr)) hr = IMFSample_SetSampleDuration(sample, duration);
-    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessInput(video->encoder, 0, sample, 0);
-    if (buffer) IMFMediaBuffer_Release(buffer);
-    if (sample) IMFSample_Release(sample);
+    RELEASE(buffer);
     return hr;
 }
 
-int32_t dt_video_output(DTVideo *video, const void **data, uint32_t *size, int64_t *pts,
+// Returns 1 if there is no encoded picture yet, and 2 to ask again.
+int32_t dt_video_output(DTVideo *v, const void **data, uint32_t *size, int64_t *pts,
         const void **config, uint32_t *config_size) {
-    MFT_OUTPUT_STREAM_INFO info;
-    HRESULT hr = IMFTransform_GetOutputStreamInfo(video->encoder, 0, &info);
-    if (FAILED(hr)) return hr;
-    DWORD status = 0, bytes = 0;
-    IMFMediaBuffer *buffer = NULL;
-    IMFSample *original = NULL;
-    MFT_OUTPUT_DATA_BUFFER output = {0};
-    if (!(info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)) {
-        hr = MFCreateSample(&original);
-        if (SUCCEEDED(hr)) hr = MFCreateMemoryBuffer(info.cbSize ? info.cbSize : (DWORD)(video->width * video->height * 2), &buffer);
-        if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(original, buffer);
-        if (buffer) IMFMediaBuffer_Release(buffer);
-        buffer = NULL;
-        output.pSample = original;
-    }
-    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessOutput(video->encoder, 0, 1, &output, &status);
-    if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) hr = S_FALSE;
-    if (hr == S_OK && output.pSample) {
-        hr = IMFSample_GetSampleTime(output.pSample, pts);
-        if (SUCCEEDED(hr)) hr = IMFSample_ConvertToContiguousBuffer(output.pSample, &buffer);
-        BYTE *sample = NULL;
-        if (SUCCEEDED(hr)) hr = IMFMediaBuffer_Lock(buffer, &sample, NULL, &bytes);
-        if (SUCCEEDED(hr)) {
-            if (bytes > video->capacity) {
-                BYTE *replacement = realloc(video->encoded, bytes);
-                if (!replacement) hr = E_OUTOFMEMORY;
-                else {
-                    video->encoded = replacement;
-                    video->capacity = bytes;
-                }
-            }
-            if (SUCCEEDED(hr) && bytes) {
-                memcpy(video->encoded, sample, bytes);
-                *data = video->encoded;
-                *size = bytes;
-            }
-            IMFMediaBuffer_Unlock(buffer);
+    HRESULT hr;
+    if (v->events) {
+        // It works on its own, so give it a moment to finish.
+        for (int waited = 0;; waited++) {
+            hr = dt_events(v);
+            if (FAILED(hr)) return hr;
+            if (v->ready) break;
+            if (!v->inside || waited >= DT_OUTPUT_WAIT) return S_FALSE;
+            Sleep(1);
         }
+        v->ready--;
     }
-    if (output.pEvents) IMFCollection_Release(output.pEvents);
-    if (buffer) IMFMediaBuffer_Release(buffer);
-    if (output.pSample && output.pSample != original) IMFSample_Release(output.pSample);
-    if (original) IMFSample_Release(original);
+    MFT_OUTPUT_STREAM_INFO info;
+    MFT_OUTPUT_DATA_BUFFER output = { .dwStreamID = v->out };
+    IMFSample *own = NULL;
+    DWORD status = 0;
+    hr = IMFTransform_GetOutputStreamInfo(v->encoder, v->out, &info);
+    if (SUCCEEDED(hr) && !(info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))) {
+        IMFMediaBuffer *buffer = NULL;
+        hr = mf.MFCreateSample(&own);
+        if (SUCCEEDED(hr)) hr = mf.MFCreateMemoryBuffer(info.cbSize ? info.cbSize : (DWORD)(v->width * v->height * 2), &buffer);
+        if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(own, buffer);
+        RELEASE(buffer);
+        output.pSample = own;
+    }
+    if (SUCCEEDED(hr)) hr = IMFTransform_ProcessOutput(v->encoder, 0, 1, &output, &status);
+    if (hr == S_OK) {
+        if (v->events) v->inside--;
+        hr = output.pSample ? dt_take(v, output.pSample, size, pts) : E_UNEXPECTED;
+    }
+    RELEASE(output.pEvents);
+    if (output.pSample != own) RELEASE(output.pSample);
+    RELEASE(own);
+    if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return S_FALSE;
     if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
         IMFMediaType *type = NULL;
-        hr = IMFTransform_GetOutputAvailableType(video->encoder, 0, 0, &type);
-        if (SUCCEEDED(hr)) hr = IMFTransform_SetOutputType(video->encoder, 0, type, 0);
-        if (type) IMFMediaType_Release(type);
-        if (SUCCEEDED(hr)) return 2; // retry output using the newly negotiated type
+        hr = IMFTransform_GetOutputAvailableType(v->encoder, v->out, 0, &type);
+        if (SUCCEEDED(hr)) hr = IMFTransform_SetOutputType(v->encoder, v->out, type, 0);
+        RELEASE(type);
+        return SUCCEEDED(hr) ? 2 : hr;
     }
-    if (*size && !video->configuration) {
+    if (FAILED(hr)) return hr;
+    if (!v->configuration) {
         IMFMediaType *type = NULL;
-        if (SUCCEEDED(IMFTransform_GetOutputCurrentType(video->encoder, 0, &type))) {
-            IMFMediaType_GetAllocatedBlob(type, &MF_MT_MPEG_SEQUENCE_HEADER, &video->configuration, &video->configuration_size);
-            IMFMediaType_Release(type);
-        }
+        if (SUCCEEDED(IMFTransform_GetOutputCurrentType(v->encoder, v->out, &type)))
+            IMFMediaType_GetAllocatedBlob(type, &MF_MT_MPEG_SEQUENCE_HEADER, &v->configuration, &v->configuration_size);
+        RELEASE(type);
     }
-    *config = video->configuration;
-    *config_size = video->configuration_size;
-    return hr;
+    *data = v->encoded;
+    *config = v->configuration;
+    *config_size = v->configuration_size;
+    return S_OK;
 }

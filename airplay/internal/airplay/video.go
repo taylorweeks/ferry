@@ -19,15 +19,15 @@ const (
 	pictureTag     = 16 // room for the encryption tag
 	pictureQueue   = 4
 	pictureTimeout = 2 * time.Second
-	captureTimeout = 3 * time.Second
+	captureTimeout = 8 * time.Second
 
 	slowWrite     = 25 * time.Millisecond
 	rateInterval  = 500 * time.Millisecond
 	rateRecovery  = 2 * time.Second
 	minimumKbps   = 1000
 	lowestKbps    = 1800
-	highestKbps   = 12000
-	pixelsPerKbps = 15000 // each second
+	highestKbps   = 16000
+	pixelsPerKbps = 7500 // each second
 )
 
 // picture is one encoded frame in the buffer it is sent from: the header,
@@ -43,6 +43,7 @@ type picture struct {
 // StreamVideo starts to send them.
 type Video struct {
 	width, height, fps int
+	card               bool // use the graphics card if possible
 
 	cancel   context.CancelFunc
 	pictures chan *picture
@@ -58,10 +59,10 @@ type Video struct {
 }
 
 // StartVideo returns once the encoder has made a picture a TV can start from.
-func StartVideo(ctx context.Context, width, height, fps int) (*Video, error) {
+func StartVideo(ctx context.Context, width, height, fps int, card bool) (*Video, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	v := &Video{
-		width: width, height: height, fps: fps, cancel: cancel,
+		width: width, height: height, fps: fps, card: card, cancel: cancel,
 		pictures: make(chan *picture, pictureQueue), free: make(chan *picture, pictureQueue+2),
 		ready: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -192,19 +193,21 @@ func (v *Video) recycle(p *picture) {
 // brings it back in steps.
 type rate struct {
 	most, now       int
-	slowest         time.Duration
+	slow            bool
 	next            time.Time
 	calmed, changed time.Time
 }
 
-// wrote records how long one picture took to send, and reports a new bitrate.
-func (r *rate) wrote(took time.Duration, now time.Time) bool {
-	r.slowest = max(r.slowest, took)
+// wrote records how long some bytes took to send, and reports a new bitrate.
+func (r *rate) wrote(bytes int, took time.Duration, now time.Time) bool {
+	// Key pictures are big, so a while can be fine as long as it was fast.
+	kbps := float64(bytes) * 8 / 1000 / took.Seconds()
+	r.slow = r.slow || took >= slowWrite && kbps < float64(3*r.now)
 	if now.Before(r.next) {
 		return false
 	}
-	slow := r.slowest >= slowWrite
-	r.slowest, r.next = 0, now.Add(rateInterval)
+	slow := r.slow
+	r.slow, r.next = false, now.Add(rateInterval)
 	before := r.now
 	switch {
 	case slow:
@@ -265,12 +268,12 @@ func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
 		if p.config != nil {
 			config = p.config
 		}
-		v.recycle(p)
 		now := time.Now()
-		if speed.wrote(now.Sub(began), now) {
+		if speed.wrote(len(p.buf), now.Sub(began), now) {
 			log.Printf("video bitrate is now %d kbps", speed.now)
 			v.kbps.Store(int32(speed.now))
 		}
+		v.recycle(p)
 	}
 }
 

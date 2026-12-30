@@ -1,11 +1,13 @@
 package airplay
 
 /*
-#cgo LDFLAGS: -lmfplat -luser32 -lgdi32
+#cgo LDFLAGS: -lmfuuid -ld3d11 -ldxgi -ldxguid -lole32 -luser32 -lgdi32 -lwinmm
 #include <stdint.h>
 typedef struct DTVideo DTVideo;
-DTVideo *dt_video_open(int width, int height, int fps, int bitrate, int gop, int32_t *status);
+DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
+	int32_t *status, const char **stage);
 void dt_video_close(DTVideo *video);
+int32_t dt_video_grab(DTVideo *video, int *changed);
 int32_t dt_video_input(DTVideo *video, int64_t pts, int64_t duration);
 int32_t dt_video_output(DTVideo *video, const void **data, uint32_t *size, int64_t *pts,
 	const void **config, uint32_t *config_size);
@@ -16,6 +18,7 @@ import "C"
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"runtime"
@@ -23,33 +26,75 @@ import (
 	"unsafe"
 )
 
-// Media Foundation counts time in units of 100 ns.
-const mfTick = 100
+const (
+	mfTick = 100 // Media Foundation counts time in units of 100 ns
+
+	stuckAfter = 2 * time.Second  // without a picture from the encoder
+	steady     = 30 * time.Second // a way that worked this long gets another chance
+
+	// A still screen is sent for a moment longer, so the picture gets sharp,
+	// and then only now and again.
+	settle     = time.Second
+	stillEvery = 500 * time.Millisecond
+)
 
 func hresult(what string, status C.int32_t) error {
 	return fmt.Errorf("%s: HRESULT 0x%08x", what, uint32(status))
 }
 
+// way is where the two halves of the work happen.
+type way struct {
+	name         string
+	read, encode C.int // 1 for the graphics card
+}
+
+var ways = []way{
+	{"the graphics card", 1, 1},
+	{"the graphics card, with encoding on the processor", 1, 0},
+	{"the processor", 0, 0},
+}
+
+// capture uses the quickest way that works on this PC.
 func (v *Video) capture(ctx context.Context) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	first := 0
+	if !v.card {
+		first = len(ways) - 1
+	}
+	for i := first; ; i++ {
+		began := time.Now()
+		err := v.captureBy(ctx, ways[i])
+		if ctx.Err() != nil {
+			return nil
+		}
+		log.Printf("showing the screen with %s: %v", ways[i].name, err)
+		if time.Since(began) > steady {
+			i = first - 1 // the graphics card or screen has changed
+		} else if i == len(ways)-1 {
+			return err
+		}
+	}
+}
 
-	keyEvery := max(1, (v.fps+1)/2)
+func (v *Video) captureBy(ctx context.Context, w way) error {
+	gop := 2 * v.fps
 	kbps := v.kbps.Load()
 	var status C.int32_t
-	enc := C.dt_video_open(C.int(v.width), C.int(v.height), C.int(v.fps), C.int(kbps*1000), C.int(keyEvery), &status)
+	var stage *C.char
+	enc := C.dt_video_open(w.read, w.encode, C.int(v.width), C.int(v.height), C.int(v.fps), C.int(kbps*1000), C.int(gop), &status, &stage)
 	if enc == nil {
-		return hresult("start the H.264 encoder", status)
+		return hresult(C.GoString(stage), status)
 	}
 	defer C.dt_video_close(enc)
 
 	every := time.Second / time.Duration(v.fps)
 	tick := time.NewTicker(every)
 	defer tick.Stop()
-	var origin time.Time
-	var base int64 // the encoder's own time for the first picture
-	started := false
-	for n := 0; ; {
+	origin := time.Now()
+	var base time.Duration // turns the encoder's times into ours
+	var changed, sent, stuck time.Time
+	for n, made := 0, 0; ; {
 		select {
 		case <-ctx.Done():
 			return nil
@@ -64,15 +109,45 @@ func (v *Video) capture(ctx context.Context) error {
 				log.Print(hresult("change the video bitrate", status))
 			}
 		}
-		if n == 0 {
-			origin = time.Now()
+		now := time.Now()
+		var different C.int
+		if status := C.dt_video_grab(enc, &different); status < 0 {
+			return hresult("read the screen", status)
 		}
-		if v.wantKey.Swap(false) || n%keyEvery == 0 {
+		if different != 0 {
+			changed = now
+		}
+		key := v.wantKey.Swap(false) || n%gop == 0
+		if !key && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {
+			continue
+		}
+		if key {
 			C.dt_video_keyframe(enc)
 		}
-		n++
-		if status := C.dt_video_input(enc, C.int64_t(time.Since(origin)/mfTick), C.int64_t(every/mfTick)); status < 0 {
-			return hresult("read the screen", status)
+		at := now.Sub(origin)
+		status := C.dt_video_input(enc, C.int64_t(at/mfTick), C.int64_t(every/mfTick))
+		if status < 0 {
+			return hresult("encode the screen", status)
+		}
+		if status == 2 { // Windows is hiding the screen
+			if key {
+				v.wantKey.Store(true)
+			}
+			if made > 0 {
+				continue
+			}
+		}
+		if status == 0 {
+			if n == 0 {
+				base = at
+			}
+			n++
+			sent = now
+		}
+		if stuck.IsZero() {
+			stuck = now
+		} else if now.Sub(stuck) > stuckAfter {
+			return errors.New("the video encoder stopped making pictures")
 		}
 		for retries := 0; ; {
 			var data, header unsafe.Pointer
@@ -87,13 +162,16 @@ func (v *Video) capture(ctx context.Context) error {
 				break
 			}
 			if status != 0 || size == 0 {
-				return hresult("encode the screen", status)
+				return hresult("finish a picture", status)
 			}
-			if !started {
-				base, started = int64(pts), true
+			if made == 0 { // encoders can count from anywhere
+				base -= time.Duration(pts) * mfTick
+				log.Printf("showing the screen with %s, %dx%d at %d kbps", w.name, v.width, v.height, kbps)
 			}
+			made++
+			stuck = time.Time{}
 			v.deliver(ctx, unsafe.Slice((*byte)(data), int(size)), unsafe.Slice((*byte)(header), int(headerSize)),
-				origin.Add(time.Duration(int64(pts)-base)*mfTick))
+				origin.Add(base+time.Duration(pts)*mfTick))
 		}
 	}
 }
