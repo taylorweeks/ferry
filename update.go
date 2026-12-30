@@ -239,7 +239,11 @@ func (a *App) finish() {
 		log.Print("update: ", err)
 	}
 	if returning {
-		if err := exec.Command(exe, "--quiet", "--again").Start(); err != nil {
+		args := []string{"--again"}
+		if !windowOpen() {
+			args = append(args, "--quiet")
+		}
+		if err := exec.Command(exe, args...).Start(); err != nil {
 			log.Print("update: ", err)
 		}
 	}

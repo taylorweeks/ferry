@@ -541,6 +541,7 @@ func (a *App) pcJPG(w http.ResponseWriter, r *http.Request) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	it.path, it.Name, it.Size = dst, filepath.Base(dst), int64(len(b))
+	a.rememberLocked()
 	a.changedLocked()
 	return nil
 }

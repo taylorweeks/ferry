@@ -34,7 +34,7 @@ Open **Settings > Apps** in Windows, find Ferry, and uninstall it. Files that ca
 
 ![Connecting to a TV](docs/tv.png)
 
-Open **Show on TV**, pick your TV, and type the code it shows the first time. The picture is 1080p. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
+Open **Screen mirroring**, pick your TV, and type the code it shows the first time. The picture is 1080p. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
 
 If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 

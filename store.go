@@ -59,8 +59,7 @@ func dataDir() string {
 }
 
 func loadConfig() (Config, error) {
-	home, _ := os.UserHomeDir()
-	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, TVCard: true, Folder: filepath.Join(home, "Downloads", "Ferry")}}
+	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, TVCard: true, Folder: downloadsDir()}}
 	b, err := os.ReadFile(filepath.Join(dataDir(), "config.json"))
 	if err == nil {
 		if e := json.Unmarshal(b, &c); e != nil {
@@ -69,12 +68,21 @@ func loadConfig() (Config, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
+	_, moved := os.Stat(receivedFile())
+	if errors.Is(moved, os.ErrNotExist) && strings.EqualFold(c.Folder, oldFolder()) { // the default before 3.4
+		c.Folder = downloadsDir()
+		if err := saveConfig(c); err != nil {
+			return c, err
+		}
+	}
 	if len(c.Token) != 32 || len(c.PCKey) != 32 {
 		c.Token, c.PCKey = newKey(), newKey()
 		return c, saveConfig(c)
 	}
 	return c, nil
 }
+
+func oldFolder() string { return filepath.Join(downloadsDir(), "Ferry") }
 
 func saveConfig(c Config) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
@@ -195,28 +203,51 @@ func newApp(c Config) *App {
 	}
 	a := &App{cfg: c, tmp: tmp, in: recent(c), ver: 1, news: make(chan struct{})}
 	a.used.Store(time.Now().Unix())
+	a.rememberLocked() // nobody else has it yet
 	return a
 }
 
-// recent lists the newest files already in the received folder.
+const remembered = 24 // files from the phone that are still listed next time
+
+func receivedFile() string { return filepath.Join(dataDir(), "received.json") }
+
+// recent lists the newest files from the phone that are still there.
 func recent(c Config) []*Item {
-	l, err := os.ReadDir(c.Folder)
-	if err != nil {
-		return nil
+	var paths []string
+	if b, err := os.ReadFile(receivedFile()); err == nil {
+		json.Unmarshal(b, &paths)
+	} else { // Ferry had a folder of its own before 3.4
+		l, _ := os.ReadDir(oldFolder())
+		for _, e := range l {
+			if !strings.HasPrefix(e.Name(), ".") && !strings.EqualFold(e.Name(), "desktop.ini") && !strings.HasSuffix(e.Name(), ".part") {
+				paths = append(paths, filepath.Join(oldFolder(), e.Name()))
+			}
+		}
 	}
 	var items []*Item
-	for _, e := range l {
-		st, err := e.Info()
-		if err != nil || !st.Mode().IsRegular() || strings.HasPrefix(e.Name(), ".") || strings.EqualFold(e.Name(), "desktop.ini") ||
-			strings.HasSuffix(e.Name(), ".part") {
-			continue
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			it := fileItem(p, st.Size())
+			it.in, it.At, it.Heic = true, st.ModTime(), c.JPG && isHeic(p)
+			items = append(items, it)
 		}
-		it := fileItem(filepath.Join(c.Folder, e.Name()), st.Size())
-		it.in, it.At, it.Heic = true, st.ModTime(), c.JPG && isHeic(e.Name())
-		items = append(items, it)
 	}
 	slices.SortFunc(items, func(x, y *Item) int { return y.At.Compare(x.At) })
-	return items[:min(len(items), 24)]
+	return items[:min(len(items), remembered)]
+}
+
+// rememberLocked notes which files came from the phone. a.mu must be held.
+func (a *App) rememberLocked() {
+	paths := []string{}
+	for _, it := range a.in {
+		if it.path != "" && len(paths) < remembered {
+			paths = append(paths, it.path)
+		}
+	}
+	b, _ := json.Marshal(paths)
+	if err := os.WriteFile(receivedFile(), b, 0o600); err != nil {
+		log.Print(err)
+	}
 }
 
 func isHeic(name string) bool {
@@ -405,6 +436,7 @@ func (a *App) arrived(it *Item) {
 	it.in = true
 	a.in = slices.Insert(a.in, 0, it)
 	a.in = a.in[:min(len(a.in), 200)]
+	a.rememberLocked()
 	on := a.cfg.Notify
 	a.changedLocked()
 	a.mu.Unlock()

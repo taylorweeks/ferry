@@ -284,3 +284,35 @@ func FuzzExif(f *testing.F) {
 	f.Add([]byte("Exif\x00\x00II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) { withExif([]byte{0xFF, 0xD8, 0xFF, 0xD9}, exifFromHEIC(b)) })
 }
+
+func TestFolderAndMemory(t *testing.T) {
+	a := testApp(t)
+	if a.cfg.Folder != downloadsDir() {
+		t.Error(a.cfg.Folder)
+	}
+	os.MkdirAll(a.cfg.Folder, 0o755)
+	os.WriteFile(filepath.Join(a.cfg.Folder, "mine.txt"), []byte("not from the phone"), 0o600)
+	a.receive("photo.jpg", strings.NewReader("x"), 1)
+	if l := newApp(a.cfg).in; len(l) != 1 || l[0].Name != "photo.jpg" {
+		t.Error("remembered", l)
+	}
+
+	// A copy from before 3.4 had its own folder.
+	os.Remove(receivedFile())
+	os.MkdirAll(oldFolder(), 0o755)
+	os.WriteFile(filepath.Join(oldFolder(), "old.jpg"), []byte("x"), 0o600)
+	a.cfg.Folder = oldFolder()
+	saveConfig(a.cfg)
+	c, err := loadConfig()
+	if err != nil || c.Folder != downloadsDir() {
+		t.Error(c.Folder, err)
+	}
+	if l := newApp(c).in; len(l) != 1 || l[0].Name != "old.jpg" {
+		t.Error("lost the old files", l)
+	}
+	c.Folder = oldFolder() // chosen on purpose now
+	saveConfig(c)
+	if c, _ = loadConfig(); c.Folder != oldFolder() {
+		t.Error("changed a folder that was chosen", c.Folder)
+	}
+}

@@ -101,21 +101,17 @@ func revealFile(p string) error {
 	return c.Start()
 }
 
-func systemProtection() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "SystemPropertiesProtection.exe")
+func downloadsDir() string {
+	d, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0)
+	if err != nil {
+		h, _ := os.UserHomeDir()
+		d = filepath.Join(h, "Downloads")
+	}
+	return d
 }
 
-// openWindow shows Ferry in its own Edge window, or the usual browser without Edge.
-func openWindow(url string) error {
-	for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"} {
-		p := filepath.Join(os.Getenv(env), "Microsoft", "Edge", "Application", "msedge.exe")
-		if _, err := os.Stat(p); err == nil {
-			if exec.Command(p, "--app="+url, "--window-size=1080,860").Start() == nil {
-				return nil
-			}
-		}
-	}
-	return openExternal(url)
+func systemProtection() string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "SystemPropertiesProtection.exe")
 }
 
 // ---------- clipboard ----------

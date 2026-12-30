@@ -147,10 +147,9 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
   <span class="logo">Ferry</span>
   <nav id="nav" aria-label="Main">
     <button data-go="home">Send and receive</button>
-    <button data-go="tv">Show on TV</button>
+    <button data-go="tv">Screen mirroring</button>
     <button data-go="more">More</button>
     <button data-go="settings">Settings</button>
-    <button data-go="help">Help</button>
   </nav>
   <button id="onTV" hidden title="Stop showing this PC on the TV">Stop TV</button>
   <button id="status" title="Pair a phone or show the code again">Starting</button>
@@ -206,14 +205,15 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <div class="arrive">
         <div class="head"><h2>From your iPhone</h2><button id="folder">Open folder</button></div>
         <ul class="grid" id="in"></ul>
-        <div class="empty" id="none" hidden><h3>Nothing here yet</h3><p>On your iPhone, open the Ferry page and tap "Send photos". They'll show up here and in your Ferry folder.</p></div>
+        <div class="empty" id="none" hidden><h3>Nothing here yet</h3><p>On your iPhone, open the Ferry page and tap "Send photos". They'll show up here and in your Downloads folder.</p></div>
       </div>
     </div>
   </section>
 
   <section id="v-tv" hidden>
-    <h1>Show this PC on your TV</h1>
-    <div class="tvbox">
+    <h1 style="margin-bottom:26px">Screen mirroring</h1>
+    <h2>This PC to your TV</h2>
+    <div class="tvbox" style="margin-top:14px">
       <div id="tvStage" class="stage" hidden></div>
       <div id="tvPick">
         <ul class="tvs" id="tvs"></ul>
@@ -228,6 +228,8 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <li>You can also connect by address. On an Apple TV it's in Settings, then Network.</li></ul>
       <form class="addr" id="tvAddr"><input id="tvIP" inputmode="decimal" aria-label="TV address" placeholder="192.168.1.50" spellcheck="false"><button>Connect</button></form></div></details>
     <details><summary>A video shows up black</summary><div><p>Netflix, Apple TV+ and similar apps block copying their picture. Play those in the app on the TV.</p></div></details>
+    <h2 style="margin:38px 0 14px">Your iPhone to this PC</h2>
+    <ul class="can" id="fromPhone" style="max-width:780px"></ul>
   </section>
 
   <section id="v-more" hidden>
@@ -242,32 +244,27 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <div data-sets="jpg"></div></div>
     <div class="group"><h2>On this PC</h2><div data-sets="startMenu,startup,rightMenu,notify"></div></div>
     <div class="group"><h2>Your iPhone</h2>
-      <div class="place"><p class="grow">Connect another iPhone or iPad, or show the code again.</p><button id="again">Show the code</button></div>
+      <div class="place"><p class="grow">Connect another iPhone or iPad, or show the code again.<br><small>Files go straight over your Wi-Fi and aren't encrypted, so use Ferry at home, not on public Wi-Fi.</small></p><button id="again">Show the code</button></div>
       <div data-sets="clip"></div>
       <div class="place" style="border-top:1px solid var(--line);padding-top:18px"><p class="grow">Disconnect every phone.<br><small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div>
     <div class="group"><h2>Your TV</h2><div class="place"><p class="grow">Forget the TVs this PC has paired with.</p><button id="forget">Forget TVs</button></div></div>
     <div class="group"><h2>Updates</h2><div class="place"><p class="grow">Ferry updates itself when you aren't using it.<br><small id="ver"></small></p><button id="look">Check now</button></div></div>
   </section>
 
-  <section id="v-help" hidden>
-    <h1 style="margin-bottom:24px">Help</h1>
-    <details id="h-connect"><summary>My iPhone can't open the page</summary><div><ul>
-      <li>Check that the iPhone is on Wi-Fi, not cellular, and not on a guest network.</li>
-      <li>On this PC, open Windows Security, then "Firewall &amp; network protection", then "Allow an app through firewall". Tick Private next to Ferry.</li>
-      <li>In Windows Settings, open your Wi-Fi network's properties and choose "Private network".</li>
-      <li>Turn off any VPN on the PC and the iPhone.</li></ul>
-      <p id="ipBox" hidden style="margin-top:14px"><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"></select></label></p></div></details>
-    <details><summary>Where do my photos go?</summary><div><p>Into the Ferry folder inside Downloads, unless you changed it in Settings. "Open folder" on the main page takes you there.</p></div></details>
-    <details><summary>How do I get back to Ferry on my iPhone?</summary><div><p>Bookmark the page in Safari, or tap Share and then "Add to Home Screen". You can also scan the code again.</p></div></details>
-    <details><summary>Does Ferry stay open when I close this window?</summary><div><p>Yes. It keeps running next to the clock, so your iPhone can still send things. To close it fully, right-click its icon there and choose "Quit Ferry".</p></div></details>
-    <details><summary>Is it private?</summary><div><p>Files go straight between your PC and your iPhone, never through the internet. They aren't encrypted on the way, so use Ferry at home and not on public Wi-Fi. Anyone who gets your code can send files, collect what's waiting, open links on this PC and use its clipboard.</p></div></details>
-  </section>
 </main>
 
 <dialog id="code" aria-labelledby="codeT"><h2 id="codeT">Scan with your iPhone camera</h2>
   <div class="qr" data-qr style="width:300px;margin:20px auto"></div>
   <p style="text-align:center">Your iPhone needs to be on the same Wi-Fi as this PC.</p>
   <div class="end"><button data-help>It's not working</button><button class="main" data-close autofocus>Done</button></div></dialog>
+<dialog id="trouble" aria-labelledby="trT"><h2 id="trT">If your iPhone can't open the page</h2>
+  <ul style="padding-left:22px;margin:18px 0">
+    <li>Check that the iPhone is on Wi-Fi, not cellular, and not on a guest network.</li>
+    <li>On this PC, open Windows Security, then "Firewall &amp; network protection", then "Allow an app through firewall". Tick Private next to Ferry.</li>
+    <li>In Windows Settings, open your Wi-Fi network's properties and choose "Private network".</li>
+    <li>Turn off any VPN on the PC and the iPhone.</li></ul>
+  <p id="ipBox" hidden><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"></select></label></p>
+  <div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
 <dialog id="guide" aria-labelledby="gT"><h2 id="gT"></h2><div id="gBody"></div><div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
 <dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p style="margin-top:12px">You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
 <div id="toast" role="status"></div>
@@ -298,7 +295,7 @@ function go(v, focus = true) {
   scrollTo(0, 0);
   clearInterval(scanT);
   if (v === 'tv') { look(); scanT = setInterval(look, 20000) }
-  if (v === 'more') loadTools();
+  if (v === 'more' || v === 'tv') loadTools();
   if (focus) document.querySelector('main').focus({ preventScroll: true });
 }
 
@@ -376,7 +373,9 @@ function guides() {
 }
 function drawMore() {
   const g = guides();
-  $('can').replaceChildren(...Object.keys(g).map(k => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: g[k].h }), el('p', { textContent: g[k].d })), btn('Show me how', () => { openGuide = k; drawGuide(); $('guide').showModal() }))));
+  const row = k => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: g[k].h }), el('p', { textContent: g[k].d })), btn('Show me how', () => { openGuide = k; drawGuide(); $('guide').showModal() }));
+  $('fromPhone').replaceChildren(row('mirror'));
+  $('can').replaceChildren(...Object.keys(g).filter(k => k !== 'mirror').map(row));
   if ($('guide').open) drawGuide();
 }
 function drawGuide() {
@@ -522,7 +521,7 @@ async function follow() {
 const showCode = () => { draw.fresh = !S?.online; $('code').showModal() };
 all('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
-all('[data-help]').forEach(b => b.onclick = () => { b.closest('dialog')?.close(); go('help'); $('h-connect').open = true });
+all('[data-help]').forEach(b => b.onclick = () => { b.closest('dialog')?.close(); $('trouble').showModal() });
 $('status').onclick = $('again').onclick = showCode;
 $('skip').onclick = $('finish').onclick = () => go('home');
 $('pick').onclick = () => $('file').click();
@@ -535,7 +534,7 @@ $('change').onclick = async () => { $('change').disabled = true; await act('pick
 $('onTV').onclick = stopTV;
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };
-addEventListener('focus', () => { if (view === 'more') loadTools() });
+addEventListener('focus', () => { if (view === 'more' || view === 'tv') loadTools() });
 let updating = false;
 $('freshB').onclick = async () => { if (S.update === 'ready') updating = await act('update', {}, 'Updating Ferry. This takes a few seconds.'); else act('site') };
 $('look').onclick = async () => {
@@ -545,7 +544,7 @@ $('look').onclick = async () => {
 };
 $('unpair').onclick = () => $('sure').showModal();
 $('yes').onclick = async () => { $('sure').close(); await act('unpair'); go('setup') };
-$('ip').onchange = e => act('set', { id: 'addr', value: e.target.value }, 'Address changed. Scan the code again.').then(showCode);
+$('ip').onchange = e => act('set', { id: 'addr', value: e.target.value }, 'Address changed. Scan the code again.').then(() => { $('trouble').close(); if (view !== 'setup') showCode() });
 let depth = 0;
 const over = on => $('deck').classList.toggle('over', on);
 addEventListener('dragenter', e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) { depth++; if (view !== 'setup' && view !== 'home') go('home'); over(true) } });

@@ -1,6 +1,7 @@
 """The finished Ferry.exe opened from the Downloads folder, as a person would, then used, updated and uninstalled.
 Run on GitHub (build.yml), which also builds newer.exe and newest.exe to update to."""
-import functools, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request, winreg
+import ctypes, functools, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request, winreg
+from ctypes import wintypes
 from pathlib import Path
 
 BUILD = int(sys.argv[1])
@@ -46,6 +47,28 @@ def listed(name):
     except FileNotFoundError: return None
 def run_key():
     return subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"], capture_output=True, text=True).stdout
+user32, gdi32, kernel32 = (ctypes.WinDLL(n) for n in ("user32", "gdi32", "kernel32"))
+user32.GetDC.restype = kernel32.OpenProcess.restype = ctypes.c_void_p
+def windows():
+    """Ferry's windows on the screen, with the program that each belongs to."""
+    found = []
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(wnd, _):
+        name = ctypes.create_unicode_buffer(64); user32.GetClassNameW(wintypes.HWND(wnd), name, 64)
+        if name.value == "FerryWindow" and user32.IsWindowVisible(wintypes.HWND(wnd)):
+            pid, path, size = wintypes.DWORD(), ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            user32.GetWindowThreadProcessId(wintypes.HWND(wnd), ctypes.byref(pid))
+            process = ctypes.c_void_p(kernel32.OpenProcess(0x1000, False, pid)); kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)); kernel32.CloseHandle(process)
+            found.append((wnd, path.value))
+        return True
+    user32.EnumWindows(each, 0)
+    return found
+def colors():
+    """What the window looks like: the color at each place of a grid over it."""
+    box = wintypes.RECT(); user32.GetWindowRect(wintypes.HWND(windows()[0][0]), ctypes.byref(box)); screen = ctypes.c_void_p(user32.GetDC(None))
+    return [[gdi32.GetPixel(screen, x, y) & 0xffffff for x in range(box.left + 10, box.right - 10, 11)] for y in range(box.top + 6, box.bottom - 6, 20)]
+def drawn(): return sum(c == 0xeceadf for row in colors() for c in row) > 200   # the page's own background
+def edge(): return "--app=http://127.0.0.1" in subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"], capture_output=True, text=True).stdout
 def target(link):
     return subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:L).TargetPath"], env=os.environ | {"L": str(link)}, capture_output=True, text=True).stdout.strip()
 
@@ -58,6 +81,15 @@ assert all(Path(target(l)) == there for l in links), [target(l) for l in links]
 assert listed("DisplayName") == "Ferry" and listed("DisplayVersion").endswith(f".{BUILD}"), listed("DisplayVersion")
 print("OK  moved in from Downloads")
 
+until(lambda: len(windows()) == 1 and Path(windows()[0][1]) == there, "it has no window of its own")
+until(drawn, "its window stays empty"); assert not edge(), "it opened Edge as well"
+for row in colors(): print("   ", "".join(" " if c == 0xeceadf else "#" if c == 0x544410 else "+" for c in row))
+subprocess.run([str(there)], timeout=30); time.sleep(2); assert len(windows()) == 1, "it opened a second window"
+user32.PostMessageW(wintypes.HWND(windows()[0][0]), 0x10, 0, 0); until(lambda: not windows(), "its window didn't close")
+time.sleep(2); assert build() == BUILD, "it quit with its window"
+subprocess.run([str(there)], timeout=30); until(lambda: windows() and drawn(), "its window didn't open again")
+print("OK  has its own window")
+
 first = there.stat().st_ino; got = Path(shutil.copy2("Ferry.exe", downloads / "Ferry.exe")); again = subprocess.run([str(got)], timeout=60)
 assert again.returncode == 0 and there.stat().st_ino == first and build() == BUILD, "opening the download again changed something"
 got.unlink()
@@ -65,7 +97,7 @@ for name in ("startup", "rightMenu"): ask("/do/set", {"id": name, "on": True})
 assert str(there) in run_key(), run_key()
 page = "/p/" + json.loads((data / "config.json").read_text("utf-8"))["token"] + "/"
 ask(page + "clip", b"text=caf%C3%A9", 47800, True); assert ask(page + "clip", None, 47800) == "café"
-ask(page + "upload?name=from-phone.txt", b"hello", 47800); received = Path(state()["settings"]["folder"], "from-phone.txt"); assert received.read_text() == "hello"
+ask(page + "upload?name=from-phone.txt", b"hello", 47800); received = downloads / "from-phone.txt"; assert received.read_text() == "hello"
 subprocess.run([str(there), "--send", str(Path("go.mod").resolve())], timeout=30, check=True); assert state()["out"][0]["name"] == "go.mod"
 print("OK  sends, receives, shares the clipboard, and starts with Windows")
 
@@ -74,7 +106,7 @@ publish(1000001, "newer.exe", "0" * 64); assert refused("/do/look", {}) and not 
 publish(1000001, "newer.exe"); ask("/do/look", {}); assert state()["update"] == "ready", state()["update"]
 assert "waiting for your iPhone" in refused("/do/update", {}), "it would have lost a waiting file"
 ask("/do/remove", {"id": state()["out"][0]["id"]}); ask("/do/update", {})
-until(lambda: build() == 1000001, "it didn't come back as the new version")
+until(lambda: build() == 1000001, "it didn't come back as the new version"); until(lambda: windows() and drawn(), "its window didn't come back")
 until(lambda: listed("DisplayVersion").endswith(".1000001") and not there.with_name("Ferry.old.exe").exists(), "the old version is still around")
 print("OK  updated itself when asked, and came back")
 
@@ -87,6 +119,6 @@ print("OK  updated itself when it closed")
 
 subprocess.run([str(there), "--uninstall"], timeout=90, check=True)
 until(lambda: build() is None if (data / "config.json").exists() else not there.parent.exists(), "the program is still there")
-assert not data.exists() and not any(l.exists() for l in links) and listed("DisplayName") is None and "Ferry" not in run_key(), "something was left behind"
+assert not data.exists() and not Path(os.environ["LOCALAPPDATA"], "Ferry").exists() and not any(l.exists() for l in links) and listed("DisplayName") is None and "Ferry" not in run_key(), "something was left behind"
 assert received.exists(), "it removed a file from the phone"
 print("OK  uninstalled, and kept what came from the phone"); sys.stdout.flush(); os._exit(0)

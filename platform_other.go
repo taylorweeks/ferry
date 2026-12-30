@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -26,6 +27,9 @@ func openExternal(t string) error {
 }
 func revealFile(p string) error { return openExternal("reveal:" + p) }
 func openWindow(u string) error { fmt.Println(u); return nil }
+func letFront()                 {}
+func windowOpen() bool          { return false }
+func downloadsDir() string      { h, _ := os.UserHomeDir(); return filepath.Join(h, "Downloads") }
 func systemProtection() string  { return "protection" }
 
 func readClipboard() (string, error) {

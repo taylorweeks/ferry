@@ -1,0 +1,181 @@
+// Ferry's own window. The page in it is drawn by WebView2, the part of Edge
+// that Windows lends to other programs.
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+
+// call uses one of an object's functions, by its place in Microsoft's tables.
+// None here takes more than two values, and x64 ignores the ones it doesn't.
+static HRESULT call(void *object, int place, const void *a, const void *b) {
+    typedef HRESULT (STDMETHODCALLTYPE *Function)(void *, const void *, const void *);
+    return (*(Function **)object)[place](object, a, b);
+}
+
+enum {
+    ADD_REF = 1, RELEASE = 2,
+    ENVIRONMENT_CREATE_CONTROLLER = 3,
+    CONTROLLER_PUT_BOUNDS = 6, CONTROLLER_MOVE_FOCUS = 12, CONTROLLER_MOVED = 23, CONTROLLER_CLOSE = 24, CONTROLLER_GET_VIEW = 25,
+    VIEW_GET_SETTINGS = 3, VIEW_NAVIGATE = 5,
+    SETTINGS_PUT_STATUS_BAR = 10, SETTINGS_PUT_DEV_TOOLS = 12,
+};
+
+typedef struct Window Window;
+
+// Handler is called by WebView2 when something it was asked for is ready.
+typedef struct {
+    const void *const *table;
+    const IID *id;
+    HRESULT (*done)(Window *w, void *result);
+    Window *window;
+} Handler;
+
+struct Window {
+    HWND wnd;
+    const wchar_t *url;
+    void *controller;
+    HRESULT status;
+    Handler environment, control;
+};
+
+static const IID environment_done = { 0x4e8a3389, 0xc9d8, 0x4bd2, { 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d } };
+static const IID controller_done = { 0x6c4819f3, 0xc9b7, 0x4260, { 0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c } };
+
+static HRESULT STDMETHODCALLTYPE handler_query(Handler *h, REFIID id, void **out) {
+    BOOL known = IsEqualIID(id, &IID_IUnknown) || IsEqualIID(id, h->id);
+    *out = known ? h : NULL;
+    return known ? S_OK : E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE handler_count(Handler *h) { return 1; } // it lives as long as the window
+
+static HRESULT STDMETHODCALLTYPE handler_invoke(Handler *h, HRESULT status, void *result) {
+    if (SUCCEEDED(status) && result) status = h->done(h->window, result);
+    if (FAILED(status)) {
+        h->window->status = status;
+        DestroyWindow(h->window->wnd);
+    }
+    return S_OK;
+}
+
+static const void *const handler_table[] = { handler_query, handler_count, handler_count, handler_invoke };
+
+static void fill(Window *w) {
+    RECT all;
+    GetClientRect(w->wnd, &all);
+    if (w->controller) call(w->controller, CONTROLLER_PUT_BOUNDS, &all, NULL); // x64 passes a RECT by its address
+}
+
+static HRESULT on_controller(Window *w, void *controller) {
+    void *view = NULL, *settings = NULL;
+    call(controller, ADD_REF, NULL, NULL);
+    w->controller = controller;
+    HRESULT hr = call(controller, CONTROLLER_GET_VIEW, &view, NULL);
+    if (FAILED(hr)) return hr;
+    if (SUCCEEDED(call(view, VIEW_GET_SETTINGS, &settings, NULL))) {
+        call(settings, SETTINGS_PUT_STATUS_BAR, NULL, NULL);
+        call(settings, SETTINGS_PUT_DEV_TOOLS, NULL, NULL);
+        call(settings, RELEASE, NULL, NULL);
+    }
+    fill(w);
+    hr = call(view, VIEW_NAVIGATE, w->url, NULL);
+    call(view, RELEASE, NULL, NULL);
+    call(controller, CONTROLLER_MOVE_FOCUS, NULL, NULL);
+    return hr;
+}
+
+static HRESULT on_environment(Window *w, void *environment) {
+    return call(environment, ENVIRONMENT_CREATE_CONTROLLER, w->wnd, &w->control);
+}
+
+static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
+    Window *w = (Window *)GetWindowLongPtrW(wnd, GWLP_USERDATA);
+    if (!w) return DefWindowProcW(wnd, msg, wp, lp);
+    switch (msg) {
+    case WM_SIZE:
+        fill(w);
+        return 0;
+    case WM_MOVE:
+        if (w->controller) call(w->controller, CONTROLLER_MOVED, NULL, NULL);
+        return 0;
+    case WM_SETFOCUS:
+        if (w->controller) call(w->controller, CONTROLLER_MOVE_FOCUS, NULL, NULL);
+        return 0;
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ 420, 400 };
+        return 0;
+    case WM_DPICHANGED: {
+        RECT *r = (RECT *)lp;
+        SetWindowPos(wnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_DESTROY:
+        if (w->controller) {
+            call(w->controller, CONTROLLER_CLOSE, NULL, NULL);
+            call(w->controller, RELEASE, NULL, NULL);
+            w->controller = NULL;
+        }
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+// ferry_window shows url until the window is closed. opened hears its handle.
+// The thread must be its own. A failure means that nothing could be shown.
+HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, HWND *opened) {
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) return hr;
+    typedef HRESULT (STDAPICALLTYPE *Create)(const wchar_t *, const wchar_t *, void *, void *);
+    HMODULE dll = LoadLibraryExW(loader, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    Create create = dll ? (Create)(void *)GetProcAddress(dll, "CreateCoreWebView2EnvironmentWithOptions") : NULL;
+    if (!create) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        CoUninitialize();
+        return hr;
+    }
+
+    HINSTANCE self = GetModuleHandleW(NULL);
+    WNDCLASSEXW class = {
+        .cbSize = sizeof(class), .lpfnWndProc = on_message, .hInstance = self, .lpszClassName = L"FerryWindow",
+        .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .hbrBackground = CreateSolidBrush(RGB(0x10, 0x45, 0x54)),
+        .hIcon = LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0),
+        .hIconSm = LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0),
+    };
+    RegisterClassExW(&class); // fails harmlessly the second time
+
+    RECT room;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &room, 0);
+    int dpi = GetDpiForSystem(), width = MulDiv(1080, dpi, 96), height = MulDiv(860, dpi, 96);
+    if (width > room.right - room.left) width = room.right - room.left;
+    if (height > room.bottom - room.top) height = room.bottom - room.top;
+    Window w = {
+        .url = url,
+        .environment = { handler_table, &environment_done, on_environment, &w },
+        .control = { handler_table, &controller_done, on_controller, &w },
+    };
+    w.wnd = CreateWindowExW(0, class.lpszClassName, L"Ferry", WS_OVERLAPPEDWINDOW, (room.left + room.right - width) / 2,
+        (room.top + room.bottom - height) / 2, width, height, NULL, NULL, self, NULL);
+    SetWindowLongPtrW(w.wnd, GWLP_USERDATA, (LONG_PTR)&w);
+    hr = w.wnd ? create(NULL, data, NULL, &w.environment) : E_FAIL;
+    if (SUCCEEDED(hr)) {
+        ShowWindow(w.wnd, SW_SHOWNORMAL);
+        SetForegroundWindow(w.wnd);
+        InterlockedExchangePointer((void **)opened, w.wnd);
+        MSG msg;
+        while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        InterlockedExchangePointer((void **)opened, NULL);
+        hr = w.status;
+    } else if (w.wnd) {
+        DestroyWindow(w.wnd);
+    }
+    CoUninitialize();
+    return hr;
+}
+
+// ferry_front brings the window in front of the others.
+void ferry_front(HWND wnd) {
+    if (IsIconic(wnd)) ShowWindow(wnd, SW_RESTORE);
+    SetForegroundWindow(wnd);
+}

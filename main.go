@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.3"
+	version   = "3.4"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -112,6 +112,7 @@ func main() {
 			}
 		}
 		if len(send) == 0 {
+			letFront()
 			if e := callRunning(cfg, "/show", nil); e != nil {
 				fatal("Another program is using port " + pcPort + ", so Ferry can't start.")
 			}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -46,9 +47,8 @@ func desktopLink() string {
 // downloaded is true for a fresh download. A copy that someone has put
 // somewhere themselves stays there.
 func downloaded(file string) bool {
-	d, _ := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0)
-	for _, dir := range []string{d, os.TempDir()} {
-		if r, err := filepath.Rel(dir, file); dir != "" && err == nil && !strings.HasPrefix(r, "..") {
+	for _, dir := range []string{downloadsDir(), os.TempDir()} {
+		if r, err := filepath.Rel(dir, file); err == nil && !strings.HasPrefix(r, "..") {
 			return true
 		}
 	}
@@ -176,7 +176,12 @@ func uninstall() {
 	}
 	os.Remove(desktopLink())
 	registry.DeleteKey(registry.CURRENT_USER, listed)
-	os.RemoveAll(dataDir())
+	for range 20 { // the window's cache may still be closing
+		if errors.Join(os.RemoveAll(dataDir()), os.RemoveAll(windowDir())) == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 	if !atHome() {
 		return
 	}
