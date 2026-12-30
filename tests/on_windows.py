@@ -1,0 +1,92 @@
+"""The finished Ferry.exe opened from the Downloads folder, as a person would, then used, updated and uninstalled.
+Run on GitHub (build.yml), which also builds newer.exe and newest.exe to update to."""
+import functools, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request, winreg
+from pathlib import Path
+
+BUILD = int(sys.argv[1])
+downloads, data, roaming = Path.home() / "Downloads", Path(os.environ["APPDATA"], "Ferry"), Path(os.environ["APPDATA"])
+there = Path(os.environ["LOCALAPPDATA"], "Programs", "Ferry", "Ferry.exe")
+links = [roaming / "Microsoft/Windows/Start Menu/Programs/Ferry.lnk", Path.home() / "Desktop/Ferry.lnk"]
+LISTED = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Ferry"
+web = Path("web-test"); web.mkdir(exist_ok=True); downloads.mkdir(exist_ok=True)
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(web)))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+os.environ["FERRY_UPDATES"] = f"http://127.0.0.1:{server.server_port}"
+
+def publish(build, file, digest=None):
+    exe = Path(file).read_bytes(); (web / "Ferry.exe").write_bytes(exe)
+    (web / "update.json").write_text(json.dumps({"build": build, "windows": {"name": "Ferry.exe", "size": len(exe), "sha256": digest or hashlib.sha256(exe).hexdigest()}}))
+def ask(path, body=None, port=47801, form=False):
+    key = json.loads((data / "config.json").read_text("utf-8"))["pcKey"]
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode(),
+                                     headers={"X-Ferry-Key": key} | ({"Content-Type": "application/x-www-form-urlencoded"} if form else {}))
+    with urllib.request.urlopen(request, timeout=60) as reply: return reply.read().decode()
+def refused(path, body):
+    try: ask(path, body); return ""
+    except urllib.error.HTTPError as error: return error.read().decode()
+def state(): return json.loads(ask("/state"))
+def build():
+    try: return state()["build"]
+    except OSError: return None
+def until(what, why, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if what(): return
+        except (OSError, ValueError, KeyError): pass
+        time.sleep(0.3)
+    log = data / "ferry.log"
+    raise SystemExit(f"FAILED: {why}\n{log.read_text('utf-8') if log.exists() else ''}")
+def listed(name):
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, LISTED) as key: return winreg.QueryValueEx(key, name)[0]
+    except FileNotFoundError: return None
+def run_key():
+    return subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"], capture_output=True, text=True).stdout
+def target(link):
+    return subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:L).TargetPath"], env=os.environ | {"L": str(link)}, capture_output=True, text=True).stdout.strip()
+
+publish(BUILD, "Ferry.exe")
+got = Path(shutil.copy2("Ferry.exe", downloads / "Ferry (1).exe")); subprocess.Popen([str(got)])
+until(lambda: there.exists() and build() == BUILD, "it didn't open from the programs folder")
+until(lambda: not got.exists(), "the download is still there")
+until(lambda: all(l.exists() for l in links), "a shortcut is missing")
+assert all(Path(target(l)) == there for l in links), [target(l) for l in links]
+assert listed("DisplayName") == "Ferry" and listed("DisplayVersion").endswith(f".{BUILD}"), listed("DisplayVersion")
+print("OK  moved in from Downloads")
+
+first = there.stat().st_ino; got = Path(shutil.copy2("Ferry.exe", downloads / "Ferry.exe")); again = subprocess.run([str(got)], timeout=60)
+assert again.returncode == 0 and there.stat().st_ino == first and build() == BUILD, "opening the download again changed something"
+got.unlink()
+for name in ("startup", "rightMenu"): ask("/do/set", {"id": name, "on": True})
+assert str(there) in run_key(), run_key()
+page = "/p/" + json.loads((data / "config.json").read_text("utf-8"))["token"] + "/"
+ask(page + "clip", b"text=caf%C3%A9", 47800, True); assert ask(page + "clip", None, 47800) == "café"
+ask(page + "upload?name=from-phone.txt", b"hello", 47800); received = Path(state()["settings"]["folder"], "from-phone.txt"); assert received.read_text() == "hello"
+subprocess.run([str(there), "--send", str(Path("go.mod").resolve())], timeout=30, check=True); assert state()["out"][0]["name"] == "go.mod"
+print("OK  sends, receives, shares the clipboard, and starts with Windows")
+
+ask("/do/look", {}); assert not state()["update"], "it wants to update to itself"
+publish(1000001, "newer.exe", "0" * 64); assert refused("/do/look", {}) and not state()["update"], "a damaged update got in"
+publish(1000001, "newer.exe"); ask("/do/look", {}); assert state()["update"] == "ready", state()["update"]
+assert "waiting for your iPhone" in refused("/do/update", {}), "it would have lost a waiting file"
+ask("/do/remove", {"id": state()["out"][0]["id"]}); ask("/do/update", {})
+until(lambda: build() == 1000001, "it didn't come back as the new version")
+until(lambda: listed("DisplayVersion").endswith(".1000001") and not there.with_name("Ferry.old.exe").exists(), "the old version is still around")
+print("OK  updated itself when asked, and came back")
+
+publish(1000002, "newest.exe"); ask("/do/look", {}); ask("/do/quit", {})
+until(lambda: build() is None, "it didn't quit"); time.sleep(2); subprocess.Popen([str(there), "--quiet"])
+until(lambda: build() == 1000002, "the update didn't go in when it closed")
+got = Path(shutil.copy2("Ferry.exe", downloads / "Ferry.exe")); subprocess.run([str(got)], timeout=60); assert build() == 1000002, "an old download replaced a newer Ferry"
+got.unlink()
+print("OK  updated itself when it closed")
+
+subprocess.run([str(there), "--uninstall"], timeout=90, check=True)
+until(lambda: build() is None if (data / "config.json").exists() else not there.parent.exists(), "the program is still there")
+assert not data.exists() and not any(l.exists() for l in links) and listed("DisplayName") is None and "Ferry" not in run_key(), "something was left behind"
+assert received.exists(), "it removed a file from the phone"
+print("OK  uninstalled, and kept what came from the phone"); sys.stdout.flush(); os._exit(0)

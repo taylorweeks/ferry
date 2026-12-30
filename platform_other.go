@@ -45,6 +45,13 @@ func pickFolder() (string, error)  { return "", nil }
 func wifiCards() []Card {
 	return []Card{{Name: "Intel(R) Wi-Fi 6 AX201 160MHz", Level: cardLevel("Intel(R) Wi-Fi 6 AX201 160MHz")}}
 }
-func notify(string, string) {}
-func runTray(*App)          { select {} }
-func keepAwake()            {}
+func notify(string, string)        {}
+func runTray(*App)                 { <-trayClosed }
+func closeTray()                   { close(trayClosed) }
+func uninstall()                   {}
+func (a *App) settle(string)       {}
+func moveIn(Config, []string) bool { return false }
+
+var trayClosed = make(chan struct{})
+
+func keepAwake() {}

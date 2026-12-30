@@ -4,11 +4,12 @@ Move photos, files, text and links between a Windows PC and an iPhone or iPad, a
 
 ## Download
 
-1. **[Download Ferry.exe](https://github.com/taylorweeks/ferry/raw/main/Ferry.exe)** (12 MB). If the link says "not found", sign in to GitHub first.
-2. Move it somewhere permanent, like Documents, then open it.
-3. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**.
-4. If Windows asks about network access, allow **private networks** only.
-5. Scan the code with your iPhone camera. Both devices need to be on the same Wi-Fi.
+1. **[Download Ferry.exe](../../releases/latest/download/Ferry.exe)** (12 MB) and open it.
+2. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**. Ferry then puts itself with your other programs, adds shortcuts to the Start menu and the desktop, and clears away the download.
+3. If Windows asks about network access, allow **private networks** only.
+4. Scan the code with your iPhone camera. Both devices need to be on the same Wi-Fi.
+
+It keeps itself up to date: a new version is fetched while it's open, and put in place when you close it or aren't using it.
 
 ![Ferry on a PC](docs/screenshot.png)
 
@@ -23,11 +24,11 @@ Move photos, files, text and links between a Windows PC and an iPhone or iPad, a
 
 ## Privacy
 
-Files go straight between your devices on your own Wi-Fi. They aren't encrypted on the way, so use Ferry at home and not on public Wi-Fi. Anyone who has your code can send files, collect waiting files, open web links on the PC, and use its clipboard.
+Files go straight between your devices on your own Wi-Fi. Ferry uses the internet only to look for new versions of itself on GitHub. They aren't encrypted on the way, so use Ferry at home and not on public Wi-Fi. Anyone who has your code can send files, collect waiting files, open web links on the PC, and use its clipboard.
 
 ## Remove it
 
-Turn off the switches under "On this PC" in Settings, quit Ferry from its icon by the clock, then delete `Ferry.exe` and `%APPDATA%\Ferry`.
+Open **Settings > Apps** in Windows, find Ferry, and uninstall it. Files that came from your phone stay.
 
 ## Show your screen on a TV
 
@@ -39,7 +40,9 @@ If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 
 ## Build it yourself
 
-You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux.
+You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
+
+Each push to `main` is built, tested and published by `.github/workflows/build.yml`.
 
 ## Credits
 

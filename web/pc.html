@@ -60,6 +60,8 @@ nav button:hover{border-bottom-color:var(--hull-soft)}
 .done{max-width:640px;margin:6vh auto 0}
 .done>p{margin:12px 0 26px;font-size:19px}
 
+.fresh{display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px 18px;margin-bottom:26px}
+
 /* home */
 .home{display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:start}
 .deck{background:var(--hull);color:var(--hull-ink);border-radius:14px 14px 44px 44px;padding:26px 28px 32px}
@@ -155,6 +157,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
 </header>
 
 <main class="wrap" tabindex="-1">
+  <div id="fresh" class="fresh" hidden><p class="grow" id="freshT"></p><button class="main" id="freshB"></button></div>
   <section id="v-setup" hidden>
     <div class="setup">
       <div class="qr" data-qr></div>
@@ -243,7 +246,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <div data-sets="clip"></div>
       <div class="place" style="border-top:1px solid var(--line);padding-top:18px"><p class="grow">Disconnect every phone.<br><small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div>
     <div class="group"><h2>Your TV</h2><div class="place"><p class="grow">Forget the TVs this PC has paired with.</p><button id="forget">Forget TVs</button></div></div>
-    <small id="ver"></small>
+    <div class="group"><h2>Updates</h2><div class="place"><p class="grow">Ferry updates itself when you aren't using it.<br><small id="ver"></small></p><button id="look">Check now</button></div></div>
   </section>
 
   <section id="v-help" hidden>
@@ -387,7 +390,7 @@ function drawGuide() {
 
 // ----- settings -----
 const sets = {
-  startMenu: ['Put Ferry in the Start menu', 'So you can find it again. Keep Ferry.exe where it is.'],
+  startMenu: ['Put Ferry in the Start menu', 'So you can find it again.'],
   startup: ['Start Ferry when I turn on this PC', 'It waits quietly next to the clock, ready for your iPhone.'],
   rightMenu: ['Add "Send to iPhone" when I right-click a file', 'On Windows 11, choose "Show more options" to see it.'],
   notify: ['Tell me when something arrives', ''],
@@ -399,7 +402,8 @@ const sets = {
 };
 function drawSettings() {
   $('where').textContent = S.settings.folder;
-  $('ver').textContent = 'Ferry ' + S.version;
+  $('ver').textContent = `Version ${S.version}${S.build ? '.' + S.build : ''}`;
+  $('look').hidden = !S.build;
   for (const box of all('[data-sets]')) box.replaceChildren(...box.dataset.sets.split(',').map(k => el('label', { className: 'switch' },
     el('span', { className: 'grow' }, sets[k][0], sets[k][1] ? el('small', { textContent: sets[k][1] }) : null),
     el('input', { type: 'checkbox', role: 'switch', checked: S.settings[k], onchange: e => act('set', { id: k, on: e.target.checked }).then(ok => { if (!ok) e.target.checked = !e.target.checked }) }))));
@@ -484,6 +488,12 @@ function draw() {
   if (changed('in', S.in)) drawIn();
   if (changed('tv', [S.tv, S.settings.tvSound])) drawTV();
   if (changed('set', S.settings)) drawSettings();
+  if (changed('fresh', S.update)) {
+    const ready = S.update === 'ready';
+    $('fresh').hidden = !S.update;
+    $('freshT').textContent = ready ? 'A new version of Ferry is ready. It goes in by itself when you close Ferry.' : 'A new version of Ferry is out, but Ferry can\'t replace itself in this folder.';
+    $('freshB').textContent = ready ? 'Update now' : 'Download it';
+  }
   if (!view) go(S.paired ? 'home' : 'setup', false);
   else if (view === 'setup' && S.paired) go('done');
   if ($('code').open && on && draw.fresh) { draw.fresh = false; $('code').close(); toast('Connected') }
@@ -495,9 +505,11 @@ async function follow() {
     try {
       const r = await fetch('/state?v=' + (S?.v || ''));
       if (!r.ok) throw 0;
-      S = await r.json();
+      const now = await r.json();
+      if (S && S.version + S.build !== now.version + now.build) return location.reload(); // it just updated
+      S = now;
     } catch {
-      if ($('status').textContent !== 'Ferry is closed') toast('Ferry has closed. Open it again to keep going.');
+      if ($('status').textContent !== 'Ferry is closed') toast(updating ? 'Updating Ferry. This takes a few seconds.' : 'Ferry has closed. Open it again to keep going.');
       $('status').textContent = 'Ferry is closed'; $('status').className = '';
       await new Promise(f => setTimeout(f, 3000));
       if (S) S.v = '';
@@ -524,6 +536,13 @@ $('onTV').onclick = stopTV;
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };
 addEventListener('focus', () => { if (view === 'more') loadTools() });
+let updating = false;
+$('freshB').onclick = async () => { if (S.update === 'ready') updating = await act('update', {}, 'Updating Ferry. This takes a few seconds.'); else act('site') };
+$('look').onclick = async () => {
+  $('look').disabled = true; toast('Checking');
+  if (await act('look')) setTimeout(() => toast(S.update ? 'There\'s a new version.' : 'You have the newest version.'), 300);
+  $('look').disabled = false;
+};
 $('unpair').onclick = () => $('sure').showModal();
 $('yes').onclick = async () => { $('sure').close(); await act('unpair'); go('setup') };
 $('ip').onchange = e => act('set', { id: 'addr', value: e.target.value }, 'Address changed. Scan the code again.').then(showCode);

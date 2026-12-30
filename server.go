@@ -449,7 +449,7 @@ func (a *App) pcState(w http.ResponseWriter, r *http.Request) error {
 	a.mu.Lock()
 	c := a.cfg
 	s := map[string]any{
-		"v": strconv.FormatUint(a.ver, 10), "version": version, "out": copies(a.out, nil), "in": copies(a.in, nil),
+		"v": strconv.FormatUint(a.ver, 10), "version": version, "build": buildNumber(), "update": a.update, "out": copies(a.out, nil), "in": copies(a.in, nil),
 		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings,
 		"tv": map[string]any{"list": append([]airplay.TV{}, a.tv.list...), "scanning": a.tv.scanning, "now": a.tv.now},
 	}
@@ -618,6 +618,14 @@ func (a *App) act(what, id, text, value string, on bool) error {
 		if err := os.Remove(tvFile()); !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	case "look":
+		return a.look()
+	case "update":
+		return a.restart()
+	case "site":
+		return openExternal("https://github.com/taylorweeks/ferry/releases/latest")
+	case "quit":
+		closeSoon()
 	default:
 		return errors.New("Ferry doesn't know that button.")
 	}

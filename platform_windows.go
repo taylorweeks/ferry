@@ -394,6 +394,22 @@ var tray struct {
 	wnd, icon uintptr
 }
 
+var noTray = make(chan struct{}, 1) // asks to quit when there's no icon
+
+// closeTray quits Ferry, as its menu does.
+func closeTray() {
+	tray.Lock()
+	defer tray.Unlock()
+	if tray.wnd == 0 {
+		select {
+		case noTray <- struct{}{}:
+		default:
+		}
+		return
+	}
+	pPostMessage.Call(tray.wnd, 0x10, 0, 0) // close
+}
+
 func put(dst []uint16, s string) {
 	src := syscall.StringToUTF16(strings.ReplaceAll(s, "\x00", ""))
 	if len(src) > len(dst) {
@@ -494,7 +510,8 @@ func runTray(a *App) {
 	wnd, _, err := pCreateWindow.Call(0, uintptr(unsafe.Pointer(cn)), uintptr(unsafe.Pointer(cn)), 0, 0, 0, 0, 0, 0, 0, inst, 0)
 	if wnd == 0 {
 		log.Print("tray window: ", err)
-		select {} // keep serving without the icon
+		<-noTray // keep serving without the icon
+		return
 	}
 	tray.Lock()
 	tray.wnd, tray.icon = wnd, icon

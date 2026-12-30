@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -117,6 +118,14 @@ type App struct {
 	tmp     string
 	tv      tvControl
 
+	// Keeping up to date.
+	lookTurn  sync.Mutex
+	newest    int    // the build that's in place or ready
+	update    string // updateReady, updateManual or nothing
+	returning bool   // close, then open again as the new version
+	active    atomic.Int64
+	used      atomic.Int64 // when somebody last did something
+
 	// The windows ask for news and the answer waits until there is some.
 	ver     uint64
 	news    chan struct{}
@@ -184,7 +193,9 @@ func newApp(c Config) *App {
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		log.Print(err)
 	}
-	return &App{cfg: c, tmp: tmp, in: recent(c), ver: 1, news: make(chan struct{})}
+	a := &App{cfg: c, tmp: tmp, in: recent(c), ver: 1, news: make(chan struct{})}
+	a.used.Store(time.Now().Unix())
+	return a
 }
 
 // recent lists the newest files already in the received folder.

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.2.1"
+	version   = "3.3"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -52,16 +52,30 @@ func callRunning(cfg Config, path string, body any) error {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--airplay" {
-		tvMain()
-		return
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--airplay":
+			tvMain()
+			return
+		case "--check": // a new version shows that it starts here
+			return
+		case "--uninstall":
+			uninstall()
+			return
+		}
 	}
-	quiet := false
+	quiet, again, from := false, false, ""
 	var send []string
 	for i := 1; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--quiet":
 			quiet = true
+		case "--again":
+			again = true
+		case "--moved-from":
+			if i++; i < len(os.Args) {
+				from = os.Args[i]
+			}
 		case "--send":
 		default:
 			if p, err := filepath.Abs(os.Args[i]); err == nil {
@@ -81,7 +95,15 @@ func main() {
 		fatal("Ferry can't read or save its settings: " + err.Error())
 	}
 
+	if moveIn(cfg, send) {
+		return
+	}
+
 	pcL, err := net.Listen("tcp4", "127.0.0.1:"+pcPort)
+	for i := 0; err != nil && again && i < 100; i++ { // the version before this one is still closing
+		time.Sleep(200 * time.Millisecond)
+		pcL, err = net.Listen("tcp4", "127.0.0.1:"+pcPort)
+	}
 	if err != nil {
 		// Probably already running: pass the files on and stop.
 		for _, p := range send {
@@ -107,14 +129,16 @@ func main() {
 			log.Print("add: ", err)
 		}
 	}
+	a.settle(from)
 	a.applySystemSettings()
 	go pruneThumbs()
+	go a.keepCurrent(again)
 	go func() {
-		s := &http.Server{Handler: a.phoneHandler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
+		s := &http.Server{Handler: a.watched(a.phoneHandler()), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
 		log.Print("phone server stopped: ", s.Serve(phoneL))
 	}()
 	go func() {
-		s := &http.Server{Handler: a.pcHandler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
+		s := &http.Server{Handler: a.watched(a.pcHandler()), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
 		log.Print("pc server stopped: ", s.Serve(pcL))
 	}()
 	if !quiet {
@@ -122,4 +146,5 @@ func main() {
 	}
 	runTray(a) // blocks until Quit
 	a.cleanup()
+	a.finish()
 }
