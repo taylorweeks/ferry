@@ -97,6 +97,9 @@ func (a *App) scanTVs() {
 func (a *App) foundTV(t airplay.TV) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if t.ID == a.screenID {
+		return // this PC itself
+	}
 	i := slices.IndexFunc(a.tv.list, func(x airplay.TV) bool { return x.ID == t.ID })
 	switch {
 	case i < 0:

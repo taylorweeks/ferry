@@ -27,6 +27,9 @@ func openExternal(t string) error {
 }
 func revealFile(p string) error { return openExternal("reveal:" + p) }
 func openWindow(u string) error { fmt.Println(u); return nil }
+func openScreen(string, string) {}
+func closeScreen()              {}
+func shapeScreen(int, int)      {}
 func letFront()                 {}
 func windowOpen() bool          { return false }
 func downloadsDir() string      { h, _ := os.UserHomeDir(); return filepath.Join(h, "Downloads") }
@@ -59,3 +62,8 @@ func moveIn(Config, []string) bool { return false }
 var trayClosed = make(chan struct{})
 
 func keepAwake() {}
+
+type speaker struct{ heard int }
+
+func (s *speaker) play(samples []int16) { s.heard += len(samples) }
+func (s *speaker) close()               {}

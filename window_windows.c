@@ -100,7 +100,7 @@ static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (w->controller) call(w->controller, CONTROLLER_MOVE_FOCUS, NULL, NULL);
         return 0;
     case WM_GETMINMAXINFO:
-        ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ 420, 400 };
+        ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ 240, 240 };
         return 0;
     case WM_DPICHANGED: {
         RECT *r = (RECT *)lp;
@@ -121,7 +121,8 @@ static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ferry_window shows url until the window is closed. opened hears its handle.
 // The thread must be its own. A failure means that nothing could be shown.
-HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, HWND *opened) {
+HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, const wchar_t *title, int width, int height,
+        HWND *opened) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (FAILED(hr)) return hr;
     typedef HRESULT (STDAPICALLTYPE *Create)(const wchar_t *, const wchar_t *, void *, void *);
@@ -144,7 +145,9 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
 
     RECT room;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &room, 0);
-    int dpi = GetDpiForSystem(), width = MulDiv(1080, dpi, 96), height = MulDiv(860, dpi, 96);
+    int dpi = GetDpiForSystem();
+    width = MulDiv(width, dpi, 96);
+    height = MulDiv(height, dpi, 96);
     if (width > room.right - room.left) width = room.right - room.left;
     if (height > room.bottom - room.top) height = room.bottom - room.top;
     Window w = {
@@ -152,7 +155,7 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
         .environment = { handler_table, &environment_done, on_environment, &w },
         .control = { handler_table, &controller_done, on_controller, &w },
     };
-    w.wnd = CreateWindowExW(0, class.lpszClassName, L"Ferry", WS_OVERLAPPEDWINDOW, (room.left + room.right - width) / 2,
+    w.wnd = CreateWindowExW(0, class.lpszClassName, title, WS_OVERLAPPEDWINDOW, (room.left + room.right - width) / 2,
         (room.top + room.bottom - height) / 2, width, height, NULL, NULL, self, NULL);
     SetWindowLongPtrW(w.wnd, GWLP_USERDATA, (LONG_PTR)&w);
     hr = w.wnd ? create(NULL, data, NULL, &w.environment) : E_FAIL;
@@ -173,6 +176,25 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
     CoUninitialize();
     return hr;
 }
+
+// ferry_shape makes the window fit a picture, as large as looks good.
+void ferry_shape(HWND wnd, int width, int height) {
+    MONITORINFO screen = { .cbSize = sizeof(screen) };
+    if (IsZoomed(wnd) || width < 1 || height < 1 || !GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), &screen)) return;
+    RECT room = screen.rcWork, frame = { 0 };
+    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(wnd));
+    int most = (room.bottom - room.top) * 85 / 100, wide = (room.right - room.left) * 85 / 100;
+    int w = MulDiv(most, width, height), h = most;
+    if (w > wide) {
+        w = wide;
+        h = MulDiv(wide, height, width);
+    }
+    w += frame.right - frame.left;
+    h += frame.bottom - frame.top;
+    SetWindowPos(wnd, NULL, (room.left + room.right - w) / 2, (room.top + room.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void ferry_close(HWND wnd) { PostMessageW(wnd, WM_CLOSE, 0, 0); }
 
 // ferry_front brings the window in front of the others.
 void ferry_front(HWND wnd) {

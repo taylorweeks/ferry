@@ -229,7 +229,13 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <form class="addr" id="tvAddr"><input id="tvIP" inputmode="decimal" aria-label="TV address" placeholder="192.168.1.50" spellcheck="false"><button>Connect</button></form></div></details>
     <details><summary>A video shows up black</summary><div><p>Netflix, Apple TV+ and similar apps block copying their picture. Play those in the app on the TV.</p></div></details>
     <h2 style="margin:38px 0 14px">Your iPhone to this PC</h2>
-    <ul class="can" id="fromPhone" style="max-width:780px"></ul>
+    <div class="tvbox" style="margin:0">
+      <div class="stage" id="phoneOn" hidden><h2 id="phoneName"></h2><p>Its screen is in a window of its own.</p><div class="acts"><button id="phoneStop">Stop</button></div></div>
+      <ol class="steps" id="phoneHow">
+        <li>On your iPhone, open Control Center and tap Screen Mirroring (two overlapping rectangles).</li>
+        <li>Choose <b id="pcName"></b>. Both need to be on the same Wi-Fi.</li></ol>
+    </div>
+    <div class="group" data-sets="screens"></div>
   </section>
 
   <section id="v-more" hidden>
@@ -295,7 +301,7 @@ function go(v, focus = true) {
   scrollTo(0, 0);
   clearInterval(scanT);
   if (v === 'tv') { look(); scanT = setInterval(look, 20000) }
-  if (v === 'more' || v === 'tv') loadTools();
+  if (v === 'more') loadTools();
   if (focus) document.querySelector('main').focus({ preventScroll: true });
 }
 
@@ -362,7 +368,6 @@ function guides() {
   const get = (id, app, extra) => has[id] ? { t: `${app} is already installed.` } : { t: `Download ${app} and open the file. ${extra || warnTip}`, b: 'Get ' + app, f: run(id, 'site') };
   const card = T.cards[0], lv = card ? card.level : 'none', can = ['good', 'drops', 'rough', 'maybe', 'unknown'].includes(lv);
   return {
-    mirror: { h: 'Show your iPhone on this PC', d: 'See your phone\'s screen here, with sound.', s: [get('airplay', 'RustPlay', 'Pick the file with "Setup" in its name. ' + warnTip), { t: 'Open RustPlay and leave it running.', b: 'Open RustPlay', f: run('airplay') }, { t: 'On your iPhone, open Control Center, tap Screen Mirroring, and choose this PC.' }] },
     airdrop: { h: 'Use real AirDrop', d: 'Make this PC show up in your iPhone\'s AirDrop list.', v: lv === 'none' ? 'Ferry didn\'t find a Wi-Fi card in this PC.' : verdict[lv], bad: !can || lv === 'unknown', c: card?.name,
       s: can ? [{ t: 'Make a restore point, so you can undo this if your Wi-Fi acts up. Click "Create" in the window that opens.', b: 'Open restore points', f: run('airdrop', 'restorepoint') }, get('airdrop', 'nekodrop', 'Only use this button. A site called neko-drop.com is a fake that spreads malware. ' + warnTip), { t: 'Turn on Bluetooth. Then click the purple cat next to the clock and turn on receiving.' }, { t: 'On your iPhone, open Settings, General, AirDrop, and choose "Everyone for 10 Minutes".' }]
         : [{ t: 'You\'d need a small USB Wi-Fi adapter that works with an app called WinDrop. Check the list of chips on its page before you buy one.', b: 'See WinDrop', f: run('usb', 'site') }],
@@ -374,8 +379,7 @@ function guides() {
 function drawMore() {
   const g = guides();
   const row = k => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: g[k].h }), el('p', { textContent: g[k].d })), btn('Show me how', () => { openGuide = k; drawGuide(); $('guide').showModal() }));
-  $('fromPhone').replaceChildren(row('mirror'));
-  $('can').replaceChildren(...Object.keys(g).filter(k => k !== 'mirror').map(row));
+  $('can').replaceChildren(...Object.keys(g).map(row));
   if ($('guide').open) drawGuide();
 }
 function drawGuide() {
@@ -397,6 +401,7 @@ const sets = {
   tvSound: ['Play sound on the TV', 'It keeps playing on this PC too, so turn this PC\'s volume down if you hear it twice.'],
   tvSmooth: ['Smoother motion', 'Better for video and games. It makes this PC work harder. Changes apply the next time you connect.'],
   tvCard: ['Use the graphics card', 'Easier on this PC. Turn it off if the picture on the TV looks wrong.'],
+  screens: ['Let iPhones and iPads show their screen here', 'This PC appears in their Screen Mirroring list. Anyone on your Wi-Fi can use it.'],
   clip: ['Share copy and paste', 'Lets your iPhone read what you copied here, and paste here. Turn it off if you copy passwords.']
 };
 function drawSettings() {
@@ -486,6 +491,10 @@ function draw() {
   if (changed('out', S.out)) drawOut();
   if (changed('in', S.in)) drawIn();
   if (changed('tv', [S.tv, S.settings.tvSound])) drawTV();
+  if (changed('screen', [S.screen, S.name, S.settings.screens])) {
+    $('phoneOn').hidden = !S.screen; $('phoneHow').hidden = !!S.screen || !S.settings.screens;
+    $('phoneName').textContent = `Showing ${S.screen}`; $('pcName').textContent = S.name;
+  }
   if (changed('set', S.settings)) drawSettings();
   if (changed('fresh', S.update)) {
     const ready = S.update === 'ready';
@@ -532,9 +541,10 @@ $('say').onsubmit = e => { e.preventDefault(); const t = $('text').value; if (!t
 $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } };
 $('change').onclick = async () => { $('change').disabled = true; await act('pickfolder'); $('change').disabled = false };
 $('onTV').onclick = stopTV;
+$('phoneStop').onclick = () => act('screenstop');
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };
-addEventListener('focus', () => { if (view === 'more' || view === 'tv') loadTools() });
+addEventListener('focus', () => { if (view === 'more') loadTools() });
 let updating = false;
 $('freshB').onclick = async () => { if (S.update === 'ready') updating = await act('update', {}, 'Updating Ferry. This takes a few seconds.'); else act('site') };
 $('look').onclick = async () => {

@@ -9,3 +9,6 @@ To use a different version, replace web/lib/libheif.js in Source and run build.s
 WebView2Loader.dll 1.0.992.28, BSD 3-Clause License (WebView2.txt)
 Copyright (C) Microsoft Corporation
 https://www.nuget.org/packages/Microsoft.Web.WebView2
+
+AAC-ELD decoder and tables, after FFmpeg, LGPL-2.1-or-later
+https://ffmpeg.org

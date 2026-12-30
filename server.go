@@ -394,6 +394,8 @@ func (a *App) pcHandler() http.Handler {
 		return nil
 	})
 	on("GET /thumb/{id}", a.pcThumb)
+	on("GET /screen", page("screen.html"))
+	on("GET /screen/data", a.screenData)
 	on("POST /jpg/{id}", a.pcJPG)
 	on("POST /add", a.pcAdd)
 	on("POST /do/{what}", a.pcDo)
@@ -419,9 +421,9 @@ func (a *App) pcHandler() http.Handler {
 			return problem{403, "forbidden"}
 		}
 		key := a.config().PCKey
-		if r.Method == "GET" && r.URL.Path == "/" && same(r.URL.Query().Get("k"), key) {
+		if r.Method == "GET" && (r.URL.Path == "/" || r.URL.Path == "/screen") && same(r.URL.Query().Get("k"), key) {
 			http.SetCookie(w, &http.Cookie{Name: "ferry", Value: key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 31536000})
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
 			return nil
 		}
 		ok := same(r.Header.Get("X-Ferry-Key"), key)
@@ -450,8 +452,11 @@ func (a *App) pcState(w http.ResponseWriter, r *http.Request) error {
 	c := a.cfg
 	s := map[string]any{
 		"v": strconv.FormatUint(a.ver, 10), "version": version, "build": buildNumber(), "update": a.update, "out": copies(a.out, nil), "in": copies(a.in, nil),
-		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings,
+		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings, "name": pcName(), "screen": "",
 		"tv": map[string]any{"list": append([]airplay.TV{}, a.tv.list...), "scanning": a.tv.scanning, "now": a.tv.now},
+	}
+	if a.phone.now != nil {
+		s["screen"] = a.phone.now.name
 	}
 	a.mu.Unlock()
 	if addr != "" {
@@ -615,6 +620,8 @@ func (a *App) act(what, id, text, value string, on bool) error {
 		a.tvTurn.Lock()
 		defer a.tvTurn.Unlock()
 		a.stopTV()
+	case "screenstop":
+		a.stopScreen()
 	case "tvforget":
 		if err := os.Remove(tvFile()); !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -655,6 +662,9 @@ func (a *App) set(name, value string, on bool) error {
 		if err := setSystem(name, on); err != nil {
 			return err
 		}
+	}
+	if name == "screens" {
+		defer func() { go a.receiveScreens(a.config().Screens) }()
 	}
 	return a.setConfig(func(c *Config) {
 		switch name {

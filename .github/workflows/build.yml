@@ -3,7 +3,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [main, windows-check]
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 permissions:
@@ -23,6 +23,7 @@ jobs:
       - run: BUILD=1000001 ./build.sh && mv Ferry.exe newer.exe
       - run: BUILD=1000002 ./build.sh && mv Ferry.exe newest.exe
       - run: BUILD=${{ github.run_number }} ./build.sh
+      - run: CGO_ENABLED=1 go test -c -o phone.exe ./airplay/internal/airplay
       - run: python tests/on_windows.py ${{ github.run_number }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: windows, path: Ferry.exe, if-no-files-found: error }

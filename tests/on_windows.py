@@ -101,6 +101,24 @@ ask(page + "upload?name=from-phone.txt", b"hello", 47800); received = downloads 
 subprocess.run([str(there), "--send", str(Path("go.mod").resolve())], timeout=30, check=True); assert state()["out"][0]["name"] == "go.mod"
 print("OK  sends, receives, shares the clipboard, and starts with Windows")
 
+def phone_window():
+    """The size of the window with the phone's screen, and its colors above, below and in the middle."""
+    others = [w for w, _ in windows() if w != main]
+    if not others: return None
+    box, corner = wintypes.RECT(), wintypes.POINT(0, 0); user32.GetClientRect(wintypes.HWND(others[0]), ctypes.byref(box)); user32.ClientToScreen(wintypes.HWND(others[0]), ctypes.byref(corner))
+    screen = ctypes.c_void_p(user32.GetDC(None)); at = lambda x, y: gdi32.GetPixel(screen, corner.x + int(box.right * x), corner.y + int(box.bottom * y)) & 0xffffff
+    return box.right / box.bottom, at(.25, .2), at(.25, .8), at(.5, .5)
+def right(size, colors): return lambda: (p := phone_window()) and abs(p[0] - size) < .03 and [(c & 255 > 200, c >> 8 & 255 > 200, c >> 16 > 200) for c in p[1:]] == colors
+main = windows()[0][0]; flag = [(True, False, False), (False, False, True), (True, True, True)]
+phone = subprocess.Popen([str(Path("phone.exe").resolve()), "-test.run", "TestPhone", "-test.v"], cwd="airplay/internal/airplay", env=os.environ | {"PHONE": "find", "SECONDS": "25"}, stdout=open("phone.log", "w"), stderr=subprocess.STDOUT)
+try:
+    until(lambda: state()["screen"] == "Test iPhone", "the phone couldn't connect", 40)
+    until(right(498 / 1080, flag), "its picture is wrong", 20); until(right(1920 / 886, flag), "it didn't turn with the phone", 20); print("    ", phone_window())
+    until(lambda: not state()["screen"] and len(windows()) == 1, "its window didn't close", 60)
+except SystemExit: print(phone_window(), open("phone.log").read(), (data / "ferry.log").read_text("utf-8")); raise
+assert phone.wait(20) == 0, open("phone.log").read()
+print("OK  shows an iPhone's screen")
+
 ask("/do/look", {}); assert not state()["update"], "it wants to update to itself"
 publish(1000001, "newer.exe", "0" * 64); assert refused("/do/look", {}) and not state()["update"], "a damaged update got in"
 publish(1000001, "newer.exe"); ask("/do/look", {}); assert state()["update"] == "ready", state()["update"]

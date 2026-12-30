@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.4"
+	version   = "3.5"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -134,6 +134,7 @@ func main() {
 	a.applySystemSettings()
 	go pruneThumbs()
 	go a.keepCurrent(again)
+	go a.receiveScreens(a.config().Screens)
 	go func() {
 		s := &http.Server{Handler: a.watched(a.phoneHandler()), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
 		log.Print("phone server stopped: ", s.Serve(phoneL))
