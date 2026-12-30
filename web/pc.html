@@ -35,13 +35,14 @@ small{font-size:15px;color:var(--soft)}
 
 /* top bar */
 header{display:flex;align-items:center;gap:8px;padding:14px 28px;background:var(--hull);color:var(--hull-ink);flex-wrap:wrap}
-.logo{font:600 27px var(--sign);margin-right:18px}
-nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
-nav button{background:none;border:0;border-bottom:4px solid transparent;border-radius:0;padding:8px 14px}
+.logo{font:600 27px var(--sign);margin-right:12px}
+nav{display:flex;gap:0;flex:1;flex-wrap:wrap}
+nav button{background:none;border:0;border-bottom:4px solid transparent;border-radius:0;padding:8px 11px;white-space:nowrap}
 nav button[aria-current=page]{border-bottom-color:var(--paint);font-weight:600}
 nav button:hover{border-bottom-color:var(--hull-soft)}
 #status{display:flex;align-items:center;gap:9px;background:none;border:1px solid var(--hull-soft);border-radius:22px;padding:6px 16px;min-height:40px}
 #status::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid var(--hull-soft)}
+#onTV{background:var(--paint);border-color:var(--paint);color:#1b1600;border-radius:22px;padding:6px 18px;min-height:40px;font-weight:600}
 #status.on::before{background:#5fe0a0;border-color:#5fe0a0}
 .wrap{max-width:1120px;margin:0 auto;padding:30px 28px 50px}
 
@@ -90,6 +91,22 @@ nav button:hover{border-bottom-color:var(--hull-soft)}
 .empty{border:1px solid var(--line);border-radius:12px;padding:28px;color:var(--soft)}
 .empty h3{color:var(--ink);margin-bottom:8px}
 
+/* TV */
+.tvbox{max-width:780px;margin:26px 0 34px}
+.tvs{list-style:none;padding:0;margin:0 0 18px}
+.tvs li{display:flex;align-items:center;gap:20px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:12px}
+.tvs h3{overflow-wrap:anywhere}
+.stage{background:var(--hull);color:var(--hull-ink);border-radius:14px;padding:30px 32px}
+.stage p{margin:10px 0 22px;max-width:56ch}
+.stage .wait::before{border-color:var(--hull-soft);border-top-color:var(--paint)}
+.stage .wait{margin:0 0 22px;font-size:21px}
+.stage button:not(.main){background:none;border-color:var(--hull-soft)}
+.stage form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.stage input{width:210px;background:var(--paper);color:var(--ink);border:0;border-radius:8px;padding:8px 14px;font:600 30px var(--sign);letter-spacing:.14em}
+.stage .acts{display:flex;gap:12px;flex-wrap:wrap}
+.addr{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.addr input{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:9px 14px;width:220px}
+
 /* lists of things to do, settings, help */
 .lead{margin:8px 0 26px;color:var(--soft);max-width:62ch}
 .can{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}
@@ -128,10 +145,12 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
   <span class="logo">Ferry</span>
   <nav id="nav" aria-label="Main">
     <button data-go="home">Send and receive</button>
-    <button data-go="more">More you can do</button>
+    <button data-go="tv">Show on TV</button>
+    <button data-go="more">More</button>
     <button data-go="settings">Settings</button>
     <button data-go="help">Help</button>
   </nav>
+  <button id="onTV" hidden title="Stop showing this PC on the TV">Stop TV</button>
   <button id="status" title="Pair a phone or show the code again">Starting</button>
 </header>
 
@@ -189,6 +208,25 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
     </div>
   </section>
 
+  <section id="v-tv" hidden>
+    <h1>Show this PC on your TV</h1>
+    <div class="tvbox">
+      <div id="tvStage" class="stage" hidden></div>
+      <div id="tvPick">
+        <ul class="tvs" id="tvs"></ul>
+        <p class="wait" id="tvLook">Looking for TVs</p>
+        <div class="empty" id="tvNone" hidden><h3>No TVs found</h3><p>Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn't listed" below.</p></div>
+      </div>
+    </div>
+    <div class="group" data-sets="tvSound,tvSmooth"></div>
+    <details id="tvHelp"><summary>My TV isn't listed</summary><div><ul>
+      <li>It needs to be an Apple TV or a TV with AirPlay, turned on, and on the same Wi-Fi as this PC.</li>
+      <li>On an Apple TV, open Settings, then "AirPlay and HomeKit". Turn AirPlay on and set "Allow Access" to "Anyone on the Same Network".</li>
+      <li>You can also connect by address. On an Apple TV it's in Settings, then Network.</li></ul>
+      <form class="addr" id="tvAddr"><input id="tvIP" inputmode="decimal" aria-label="TV address" placeholder="192.168.1.50" spellcheck="false"><button>Connect</button></form></div></details>
+    <details><summary>A video shows up black</summary><div><p>Netflix, Apple TV+ and similar apps block copying their picture. Play those in the app on the TV.</p></div></details>
+  </section>
+
   <section id="v-more" hidden>
     <h1>More you can do</h1>
     <p class="lead">These use free apps from other people. Pick one and Ferry walks you through it.</p>
@@ -204,6 +242,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
       <div class="place"><p class="grow">Connect another iPhone or iPad, or show the code again.</p><button id="again">Show the code</button></div>
       <div data-sets="clip"></div>
       <div class="place" style="border-top:1px solid var(--line);padding-top:18px"><p class="grow">Disconnect every phone.<br><small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div>
+    <div class="group"><h2>Your TV</h2><div class="place"><p class="grow">Forget the TVs this PC has paired with.</p><button id="forget">Forget TVs</button></div></div>
     <small id="ver"></small>
   </section>
 
@@ -234,7 +273,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
 <script>
 const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q);
 const el = (t, p = {}, ...k) => { const n = Object.assign(document.createElement(t), p); n.append(...k.filter(x => x != null)); return n };
-let S = null, view = '', openGuide = '', toastT, was = {};
+let S = null, T = { tools: [], cards: [] }, view = '', openGuide = '', toastT, was = {}, scanT;
 const changed = (k, v) => { v = JSON.stringify(v); if (was[k] === v) return false; was[k] = v; return true };
 
 const toast = m => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 5000) };
@@ -242,7 +281,7 @@ async function post(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'X-Ferry': '1' }, body: body instanceof Blob ? body : JSON.stringify(body || {}) });
   if (!r.ok) throw new Error((await r.text()).trim() || 'That didn\'t work. Try again.');
 }
-const act = (what, body, done) => post('/do/' + what, body).then(() => { if (done) toast(done); return load() }).catch(e => toast(e.message));
+const act = (what, body, done) => post('/do/' + what, body).then(() => { if (done) toast(done); return true }).catch(e => { toast(e.message); return false });
 const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
 const btn = (t, f, c = '') => el('button', { type: 'button', textContent: t, className: c, onclick: f });
 const ext = n => (n.match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'file').toUpperCase();
@@ -254,6 +293,9 @@ function go(v, focus = true) {
   $('nav').hidden = $('status').hidden = v === 'setup' || v === 'done';
   for (const b of all('[data-go]')) b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   scrollTo(0, 0);
+  clearInterval(scanT);
+  if (v === 'tv') { look(); scanT = setInterval(look, 20000) }
+  if (v === 'more') loadTools();
   if (focus) document.querySelector('main').focus({ preventScroll: true });
 }
 
@@ -277,7 +319,6 @@ async function addFiles(list) {
   for (const [i, f] of list.entries()) { try { await up(f, i + 1, list.length); good++ } catch { bad.push(f.name) } }
   $('bar').hidden = true; $('pick').hidden = false; $('dropText').textContent = 'Drag photos or files here';
   if (bad.length) toast(`${bad[0]}${bad.length > 1 ? ` and ${bad.length - 1} more` : ''} couldn't be added. For a folder, compress it to a ZIP file first.`);
-  load();
 }
 function drawOut() {
   const o = S.out;
@@ -300,7 +341,7 @@ function drawIn() {
         el('div', { className: 'under' }, btn(link ? 'Open link' : 'Copy', f, 'link'), link ? btn('Copy', () => act('copy', { id: i.id }, 'Copied'), 'link') : null));
     }
     return el('li', {}, el('button', { type: 'button', className: 'tile', title: 'Open ' + i.name, ariaLabel: 'Open ' + i.name, onclick: () => act('open', { id: i.id }) },
-      i.heic ? el('small', { textContent: 'Getting ready' }) : shows(i.name) ? el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy' }) : el('b', { textContent: ext(i.name) })),
+      i.heic ? el('small', { textContent: 'Getting ready' }) : shows(i.name) ? el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(el('b', { textContent: ext(i.name) })) }) : el('b', { textContent: ext(i.name) })),
       el('div', { className: 'under' }, el('span', { className: 'name grow', textContent: i.name, title: i.name }), btn('Find', () => act('reveal', { id: i.id }), 'link')));
   }));
 }
@@ -316,12 +357,11 @@ const verdict = {
 };
 const warnTip = 'If Windows shows a blue warning, click "More info", then "Run anyway".';
 function guides() {
-  const has = Object.fromEntries(S.tools.map(t => [t.id, t.installed]));
+  const has = Object.fromEntries(T.tools.map(t => [t.id, t.installed]));
   const run = (id, value) => () => act('tool', { id, value });
   const get = (id, app, extra) => has[id] ? { t: `${app} is already installed.` } : { t: `Download ${app} and open the file. ${extra || warnTip}`, b: 'Get ' + app, f: run(id, 'site') };
-  const card = S.cards?.[0], lv = card ? card.level : 'none', can = ['good', 'drops', 'rough', 'maybe', 'unknown'].includes(lv);
+  const card = T.cards[0], lv = card ? card.level : 'none', can = ['good', 'drops', 'rough', 'maybe', 'unknown'].includes(lv);
   return {
-    tv: { h: 'Show this PC on your TV', d: 'Put your screen on an Apple TV or a TV with AirPlay.', s: [get('airplay', 'RustPlay', 'Pick the file with "Setup" in its name. ' + warnTip), { t: 'Turn on your TV. It needs to be on the same Wi-Fi as this PC.' }, { t: 'Open RustPlay and choose your TV.', b: 'Open RustPlay', f: run('airplay') }], n: 'Netflix, Apple TV+ and similar usually show a black screen, because they block copying. Use the app on the TV for those.' },
     mirror: { h: 'Show your iPhone on this PC', d: 'See your phone\'s screen here, with sound.', s: [get('airplay', 'RustPlay', 'Pick the file with "Setup" in its name. ' + warnTip), { t: 'Open RustPlay and leave it running.', b: 'Open RustPlay', f: run('airplay') }, { t: 'On your iPhone, open Control Center, tap Screen Mirroring, and choose this PC.' }] },
     airdrop: { h: 'Use real AirDrop', d: 'Make this PC show up in your iPhone\'s AirDrop list.', v: lv === 'none' ? 'Ferry didn\'t find a Wi-Fi card in this PC.' : verdict[lv], bad: !can || lv === 'unknown', c: card?.name,
       s: can ? [{ t: 'Make a restore point, so you can undo this if your Wi-Fi acts up. Click "Create" in the window that opens.', b: 'Open restore points', f: run('airdrop', 'restorepoint') }, get('airdrop', 'nekodrop', 'Only use this button. A site called neko-drop.com is a fake that spreads malware. ' + warnTip), { t: 'Turn on Bluetooth. Then click the purple cat next to the clock and turn on receiving.' }, { t: 'On your iPhone, open Settings, General, AirDrop, and choose "Everyone for 10 Minutes".' }]
@@ -352,6 +392,8 @@ const sets = {
   rightMenu: ['Add "Send to iPhone" when I right-click a file', 'On Windows 11, choose "Show more options" to see it.'],
   notify: ['Tell me when something arrives', ''],
   jpg: ['Turn iPhone photos into JPGs', 'JPGs open everywhere. The originals are kept too, in "HEIC originals". Leave this window open while it works.'],
+  tvSound: ['Play sound on the TV', 'It keeps playing on this PC too, so turn this PC\'s volume down if you hear it twice.'],
+  tvSmooth: ['Smoother motion', 'Better for video and games. It makes this PC work harder. Changes apply the next time you connect.'],
   clip: ['Share copy and paste', 'Lets your iPhone read what you copied here, and paste here. Turn it off if you copy passwords.']
 };
 function drawSettings() {
@@ -359,7 +401,7 @@ function drawSettings() {
   $('ver').textContent = 'Ferry ' + S.version;
   for (const box of all('[data-sets]')) box.replaceChildren(...box.dataset.sets.split(',').map(k => el('label', { className: 'switch' },
     el('span', { className: 'grow' }, sets[k][0], sets[k][1] ? el('small', { textContent: sets[k][1] }) : null),
-    el('input', { type: 'checkbox', role: 'switch', checked: S.settings[k], onchange: e => act('set', { id: k, on: e.target.checked }).then(() => { was.set = ''; load() }) }))));
+    el('input', { type: 'checkbox', role: 'switch', checked: S.settings[k], onchange: e => act('set', { id: k, on: e.target.checked }).then(ok => { if (!ok) e.target.checked = !e.target.checked }) }))));
 }
 function drawQR() {
   for (const box of all('[data-qr]')) {
@@ -395,30 +437,76 @@ async function convert() {
   if (!jpg.size) toast(`${it.name} couldn't be turned into a JPG, so it's saved as it was.`);
   try { await post('/jpg/' + it.id, jpg) } catch (e) { toast(e.message) }
   converting = false;
-  load();
+  convert();
 }
 
-async function load() {
-  try {
-    const r = await fetch('/state');
-    if (!r.ok) throw 0;
-    S = await r.json(); S.out ||= []; S.in ||= []; S.ips ||= [];
-  } catch { $('status').textContent = 'Ferry is closed'; $('status').className = ''; toast('Ferry has closed. Open it again to keep going.'); return }
-  const on = S.seen >= 0 && S.seen < 15;
+// ----- TV -----
+const look = () => { if (!S || ['', 'error'].includes(S.tv.now.status)) post('/do/tvscan').catch(() => {}) };
+const tvName = t => /^AppleTV/.test(t.model) ? 'Apple TV' : t.model;
+const again = pair => () => act('tvstart', { id: S.tv.now.tv.id, value: S.tv.now.tv.id ? '' : S.tv.now.tv.ip, on: !!pair });
+const stopTV = () => act('tvstop');
+function drawTV() {
+  const { list, scanning, now } = S.tv, st = now.status, name = now.tv.name;
+  $('onTV').hidden = st !== 'on';
+  $('tvPick').hidden = !!st;
+  $('tvStage').hidden = !st;
+  $('tvs').replaceChildren(...list.map(t => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: t.name }), el('small', { textContent: tvName(t) })),
+    btn('Connect', () => act('tvstart', { id: t.id }), 'main'))));
+  $('tvLook').textContent = list.length ? 'Looking for more' : 'Looking for TVs';
+  $('tvLook').hidden = !scanning;
+  $('tvNone').hidden = scanning || list.length > 0;
+  if (!st || !changed('stage', now)) return;
+  const box = $('tvStage'), acts = (...b) => el('div', { className: 'acts' }, ...b);
+  if (st === 'connecting') box.replaceChildren(el('p', { className: 'wait', textContent: `Connecting to ${name}` }), acts(btn('Cancel', stopTV)));
+  if (st === 'on') box.replaceChildren(el('h2', { textContent: `Your screen is on ${name}` }), el('p', { textContent: S.settings.tvSound && !now.sound ? 'Sound isn\'t reaching the TV, so it only plays on this PC.' : 'You can close this window. It keeps going until you stop it.' }), acts(btn('Stop showing on TV', stopTV, 'main')));
+  if (st === 'error') box.replaceChildren(el('h2', { textContent: now.dropped ? `Lost ${name}` : `Couldn't connect to ${name}` }), el('p', { textContent: now.error }), acts(now.again ? btn('Pair again', again(true), 'main') : btn('Try again', again(false), 'main'), btn('Choose another TV', stopTV)));
+  if (st === 'pin' || st === 'password') {
+    const pin = st === 'pin', i = el('input', { id: 'tvCode', type: 'text', inputMode: pin ? 'numeric' : 'text', autocomplete: 'off', spellcheck: false, maxLength: pin ? 8 : 64, ariaLabel: pin ? 'Code' : 'Password' });
+    const f = el('form', { onsubmit: e => { e.preventDefault(); act('tvcode', { value: i.value }) } }, i, el('button', { className: 'main', textContent: 'Connect' }));
+    box.replaceChildren(el('h2', { textContent: pin ? 'Type the code on your TV' : `Type the AirPlay password for ${name}` }), el('p', { textContent: pin ? `${name} is showing a number. You only do this the first time.` : 'It was set in the TV\'s AirPlay settings.' }), f, acts(btn('Cancel', stopTV)));
+    if (view !== 'tv') go('tv');
+    i.focus();
+  }
+}
+
+async function loadTools() {
+  try { T = await (await fetch('/tools')).json(); T.cards ||= [] } catch { return }
+  if (changed('more', T)) drawMore();
+}
+
+function draw() {
+  const on = S.online;
   $('status').className = on ? 'on' : '';
   $('status').textContent = on ? 'iPhone connected' : !S.addr ? 'This PC is offline' : S.paired ? 'iPhone not open' : 'Connect iPhone';
   if (changed('qr', [S.link, S.ips])) drawQR();
   if (changed('out', S.out)) drawOut();
   if (changed('in', S.in)) drawIn();
-  if (changed('more', [S.tools, S.cards])) drawMore();
+  if (changed('tv', [S.tv, S.settings.tvSound])) drawTV();
   if (changed('set', S.settings)) drawSettings();
   if (!view) go(S.paired ? 'home' : 'setup', false);
   else if (view === 'setup' && S.paired) go('done');
-  if ($('code').open && on && load.fresh) { load.fresh = false; $('code').close(); toast('Connected') }
+  if ($('code').open && on && draw.fresh) { draw.fresh = false; $('code').close(); toast('Connected') }
   convert();
 }
+// Each request waits until something changes, so an idle window does nothing.
+async function follow() {
+  for (;;) {
+    try {
+      const r = await fetch('/state?v=' + (S?.v || ''));
+      if (!r.ok) throw 0;
+      S = await r.json();
+    } catch {
+      $('status').textContent = 'Ferry is closed'; $('status').className = '';
+      toast('Ferry has closed. Open it again to keep going.');
+      await new Promise(f => setTimeout(f, 3000));
+      if (S) S.v = '';
+      continue;
+    }
+    try { draw() } catch (e) { console.error(e) }
+  }
+}
 
-const showCode = () => { load.fresh = !(S?.seen >= 0 && S.seen < 15); $('code').showModal() };
+const showCode = () => { draw.fresh = !S?.online; $('code').showModal() };
 all('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 all('[data-help]').forEach(b => b.onclick = () => { b.closest('dialog')?.close(); go('help'); $('h-connect').open = true });
@@ -428,9 +516,13 @@ $('pick').onclick = () => $('file').click();
 $('file').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l) };
 $('folder').onclick = () => act('folder');
 $('clear').onclick = () => act('cleartaken');
-$('say').onsubmit = e => { e.preventDefault(); const t = $('text').value; if (!t.trim()) return $('text').focus(); post('/do/text', { text: t }).then(() => { $('text').value = ''; load() }).catch(x => toast(x.message)) };
+$('say').onsubmit = e => { e.preventDefault(); const t = $('text').value; if (!t.trim()) return $('text').focus(); post('/do/text', { text: t }).then(() => { $('text').value = '' }).catch(x => toast(x.message)) };
 $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } };
 $('change').onclick = async () => { $('change').disabled = true; await act('pickfolder'); $('change').disabled = false };
+$('onTV').onclick = stopTV;
+$('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
+$('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };
+addEventListener('focus', () => { if (view === 'more') loadTools() });
 $('unpair').onclick = () => $('sure').showModal();
 $('yes').onclick = async () => { $('sure').close(); await act('unpair'); go('setup') };
 $('ip').onchange = e => act('set', { id: 'addr', value: e.target.value }, 'Address changed. Scan the code again.').then(showCode);
@@ -440,7 +532,7 @@ addEventListener('dragenter', e => { e.preventDefault(); if (e.dataTransfer.type
 addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; over(false) } });
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); depth = 0; over(false); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]) });
-load(); setInterval(load, 1500);
+follow();
 </script>
 </body>
 </html>

@@ -120,11 +120,7 @@ func (a *App) phoneHandler() http.Handler {
 	m.HandleFunc("POST /share", a.phoneShare)
 	m.HandleFunc("POST /done", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := field(w, r, "id")
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if it := find(a.out, id); it != nil {
-			it.Taken, it.gone = true, true
-		}
+		a.markTaken(id, true)
 	})
 	m.HandleFunc("POST /text", func(w http.ResponseWriter, r *http.Request) {
 		s, err := field(w, r, "text")
@@ -201,7 +197,7 @@ func (a *App) phoneHandler() http.Handler {
 			http.Error(w, "This link isn't paired with this PC. Open Ferry on the PC and scan the code again.", 403)
 			return
 		}
-		a.seen()
+		a.paired()
 		r2 := r.Clone(r.Context())
 		r2.URL.Path, r2.URL.RawPath = "/"+rest, ""
 		m.ServeHTTP(w, r2)
@@ -210,12 +206,8 @@ func (a *App) phoneHandler() http.Handler {
 
 func (a *App) page(w http.ResponseWriter, _ *http.Request) { page(w, "phone.html") }
 
-func (a *App) seen() {
-	a.mu.Lock()
-	a.lastSeen = time.Now()
-	first := !a.cfg.Paired
-	a.mu.Unlock()
-	if first {
+func (a *App) paired() {
+	if !a.config().Paired {
 		if err := a.setConfig(func(c *Config) { c.Paired = true }); err != nil {
 			log.Print(err)
 		}
@@ -223,19 +215,19 @@ func (a *App) seen() {
 }
 
 func (a *App) phoneState(w http.ResponseWriter, r *http.Request) {
+	defer a.phoneHere()()
+	if v := r.URL.Query().Get("v"); v != "" {
+		a.wait(r.Context(), v, 25*time.Second)
+	}
 	host, _ := os.Hostname()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	items := []*Item{}
-	for _, it := range a.out {
-		if !it.gone {
-			items = append(items, it)
-		}
-	}
-	sendJSON(w, map[string]any{"pc": host, "clip": a.cfg.Clip, "items": items})
+	s := map[string]any{"v": strconv.FormatUint(a.ver, 10), "pc": host, "clip": a.cfg.Clip,
+		"items": copies(a.out, func(it *Item) bool { return !it.gone })}
+	a.mu.Unlock()
+	sendJSON(w, s)
 }
 
-func (a *App) nextFor(kind string) (n int, first *Item) {
+func (a *App) nextFor(kind string) (n int, first Item) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i := len(a.out) - 1; i >= 0; i-- { // oldest first
@@ -244,8 +236,8 @@ func (a *App) nextFor(kind string) (n int, first *Item) {
 		if it.Taken || it.Kind == "text" || (kind == "photos" && !pic) || (kind == "files" && pic) {
 			continue
 		}
-		if n++; first == nil {
-			first = it
+		if n++; n == 1 {
+			first = *it
 		}
 	}
 	return
@@ -258,14 +250,14 @@ func (a *App) phoneCount(w http.ResponseWriter, kind string) {
 }
 
 func (a *App) phoneNext(w http.ResponseWriter, kind string) {
-	_, it := a.nextFor(kind)
-	if it == nil {
+	n, it := a.nextFor(kind)
+	if n == 0 {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	f, err := os.Open(it.path)
 	if err != nil {
-		a.markTaken(it) // the file is gone; don't block the ones behind it
+		a.markTaken(it.ID, false) // the file is gone; don't block the ones behind it
 		fail(w, 410, errors.New(it.Name+" was moved or deleted on the PC."))
 		return
 	}
@@ -279,13 +271,13 @@ func (a *App) phoneNext(w http.ResponseWriter, kind string) {
 	w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 	w.Header().Set("Content-Disposition", disposition("attachment", it.Name))
 	if n, err := io.CopyN(w, f, st.Size()); err == nil && n == st.Size() {
-		a.markTaken(it)
+		a.markTaken(it.ID, false)
 	}
 }
 
 func (a *App) phoneGet(w http.ResponseWriter, r *http.Request) {
-	it := a.item(true, r.PathValue("id"))
-	if it == nil || it.Kind == "text" {
+	it, ok := a.item(true, r.PathValue("id"))
+	if !ok || it.Kind == "text" {
 		http.Error(w, "That file isn't waiting any more.", 404)
 		return
 	}
@@ -304,7 +296,7 @@ func (a *App) phoneGet(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", disposition(kind, it.Name))
 	http.ServeContent(w, r, "", it.At, f)
 	if r.Context().Err() == nil && kind == "attachment" { // looking at a preview isn't collecting it
-		a.markTaken(it)
+		a.markTaken(it.ID, false)
 	}
 }
 
@@ -374,11 +366,18 @@ func (a *App) pcHandler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { page(w, "pc.html") })
 	sub, _ := fs.Sub(webFS, "web/lib")
-	m.Handle("GET /lib/", http.StripPrefix("/lib/", http.FileServerFS(sub)))
+	lib := http.StripPrefix("/lib/", http.FileServerFS(sub))
+	m.HandleFunc("GET /lib/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, max-age=600")
+		lib.ServeHTTP(w, r)
+	})
 	m.HandleFunc("GET /state", a.pcState)
+	m.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, map[string]any{"tools": toolStates(), "cards": append([]Card{}, wifiCards()...)})
+	})
 	m.HandleFunc("GET /in/{id}", func(w http.ResponseWriter, r *http.Request) {
-		it := a.item(false, r.PathValue("id"))
-		if it == nil || !it.Heic {
+		it, _ := a.item(false, r.PathValue("id"))
+		if !it.Heic {
 			http.NotFound(w, r)
 			return
 		}
@@ -386,17 +385,28 @@ func (a *App) pcHandler() http.Handler {
 		http.ServeFile(w, r, it.path)
 	})
 	m.HandleFunc("GET /thumb/{id}", func(w http.ResponseWriter, r *http.Request) {
-		it := a.item(false, r.PathValue("id"))
-		if it == nil {
-			it = a.item(true, r.PathValue("id"))
+		it, ok := a.item(false, r.PathValue("id"))
+		if !ok {
+			it, _ = a.item(true, r.PathValue("id"))
 		}
-		if it == nil || !strings.HasPrefix(typeOf(it.Name), "image/") {
+		t := typeOf(it.Name)
+		if !strings.HasPrefix(t, "image/") {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", typeOf(it.Name))
 		w.Header().Set("Cache-Control", "private, max-age=3600")
-		http.ServeFile(w, r, it.path)
+		if t == "image/webp" || t == "image/bmp" { // the window can draw these; Go can't
+			w.Header().Set("Content-Type", t)
+			http.ServeFile(w, r, it.path)
+			return
+		}
+		b, err := thumbnail(it.path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(b)
 	})
 	m.HandleFunc("POST /jpg/{id}", a.pcJPG)
 	m.HandleFunc("POST /add", a.pcAdd)
@@ -443,25 +453,27 @@ func (a *App) pcHandler() http.Handler {
 }
 
 func (a *App) pcState(w http.ResponseWriter, r *http.Request) {
+	if v := r.URL.Query().Get("v"); v != "" {
+		max := 25 * time.Second
+		if len(addresses()) == 0 {
+			max = 3 * time.Second // watch for the network coming back
+		}
+		a.wait(r.Context(), v, max)
+	}
 	ips := addresses()
 	addr := a.address(ips)
-	tools := toolStates()
-	cards := wifiCards()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.cfg
-	seen := -1
-	if !a.lastSeen.IsZero() {
-		seen = int(time.Since(a.lastSeen).Seconds())
-	}
+	c, out, in, online, ver := a.cfg, copies(a.out, nil), copies(a.in, nil), a.online, a.ver
+	tv := map[string]any{"list": append([]TV{}, a.tv.list...), "scanning": a.tv.scanning, "now": a.tv.now}
+	a.mu.Unlock()
 	link := ""
 	if addr != "" {
 		link = "http://" + addr + ":" + phonePort + "/p/" + c.Token + "/"
 	}
 	sendJSON(w, map[string]any{
-		"version": version, "out": a.out, "in": a.in, "seen": seen, "paired": c.Paired,
-		"link": link, "addr": addr, "ips": ips, "tools": tools, "cards": cards,
-		"settings": map[string]any{"folder": c.Folder, "jpg": c.JPG, "clip": c.Clip, "notify": c.Notify, "rightMenu": c.RightMenu, "startup": c.Startup, "startMenu": c.StartMenu},
+		"v": strconv.FormatUint(ver, 10), "version": version, "out": out, "in": in, "online": online, "paired": c.Paired,
+		"link": link, "addr": addr, "ips": ips, "tv": tv,
+		"settings": map[string]any{"folder": c.Folder, "jpg": c.JPG, "clip": c.Clip, "notify": c.Notify, "rightMenu": c.RightMenu, "startup": c.Startup, "startMenu": c.StartMenu, "tvSound": c.TVSound, "tvSmooth": c.TVSmooth},
 	})
 }
 
@@ -478,7 +490,7 @@ func (a *App) pcAdd(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	n, err := io.Copy(f, r.Body)
+	n, err := copyAll(f, r.Body)
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -496,22 +508,23 @@ func (a *App) pcAdd(w http.ResponseWriter, r *http.Request) {
 // pcJPG saves the JPG that Ferry's window made from a HEIC photo, and moves
 // the original into a subfolder. An empty body means it couldn't be converted.
 func (a *App) pcJPG(w http.ResponseWriter, r *http.Request) {
-	it := a.item(false, r.PathValue("id"))
-	if it == nil {
-		http.NotFound(w, r)
-		return
-	}
+	id := r.PathValue("id")
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<20))
 	if err != nil {
 		fail(w, 400, err)
 		return
 	}
 	a.mu.Lock()
-	waiting := it.Heic
+	it := find(a.in, id)
+	if it == nil || !it.Heic {
+		a.mu.Unlock()
+		return
+	}
 	it.Heic = false
 	src := it.path
+	a.changedLocked()
 	a.mu.Unlock()
-	if !waiting || len(b) == 0 {
+	if len(b) == 0 {
 		return
 	}
 	orig, err := os.ReadFile(src)
@@ -548,6 +561,7 @@ func (a *App) pcJPG(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	it.path, it.Name, it.Size = dst, filepath.Base(dst), int64(len(b))
+	a.changedLocked()
 	a.mu.Unlock()
 }
 
@@ -599,17 +613,17 @@ func (a *App) pcDo(w http.ResponseWriter, r *http.Request) {
 			err = a.set("folder", p, false)
 		}
 	case "copy":
-		if it := a.item(false, q.ID); it != nil {
+		if it, ok := a.item(false, q.ID); ok {
 			err = writeClipboard(it.Text)
 		}
 	case "link":
-		if it := a.item(false, q.ID); it != nil {
+		if it, ok := a.item(false, q.ID); ok {
 			if l := webLink(it.Text); l != "" {
 				err = openExternal(l)
 			}
 		}
 	case "open":
-		if it := a.item(false, q.ID); it != nil {
+		if it, ok := a.item(false, q.ID); ok {
 			if openable.MatchString(it.path) {
 				err = openExternal(it.path)
 			} else {
@@ -617,7 +631,7 @@ func (a *App) pcDo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "reveal":
-		if it := a.item(false, q.ID); it != nil {
+		if it, ok := a.item(false, q.ID); ok {
 			err = revealFile(it.path)
 		}
 	case "folder":
@@ -628,9 +642,20 @@ func (a *App) pcDo(w http.ResponseWriter, r *http.Request) {
 		err = a.set(q.ID, q.Value, q.On)
 	case "unpair":
 		err = a.setConfig(func(c *Config) { c.Token, c.Paired = newKey(), false })
-		a.mu.Lock()
-		a.lastSeen = time.Time{}
-		a.mu.Unlock()
+	case "tvscan":
+		a.scanTVs()
+	case "tvstart":
+		err = a.startTV(q.ID, q.Value, q.On)
+	case "tvcode":
+		err = a.answerTV(q.Value)
+	case "tvstop":
+		a.tvTurn.Lock()
+		a.stopTV()
+		a.tvTurn.Unlock()
+	case "tvforget":
+		if err = os.Remove(filepath.Join(dataDir(), "tvs.json")); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
 	default:
 		http.NotFound(w, r)
 		return
@@ -682,6 +707,10 @@ func (a *App) set(name, value string, on bool) error {
 			c.Startup = on
 		case "startMenu":
 			c.StartMenu = on
+		case "tvSound":
+			c.TVSound = on
+		case "tvSmooth":
+			c.TVSmooth = on
 		}
 	})
 }

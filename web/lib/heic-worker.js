@@ -14,7 +14,7 @@ const has = (b, s) => {
 onmessage = async e => {
   try {
     const bytes = new Uint8Array(e.data);
-    const lib = await (ready ||= Promise.resolve(libheif()));
+    const lib = await (ready ||= fetch('/lib/libheif.wasm').then(r => r.arrayBuffer()).then(wasmBinary => libheif({ wasmBinary })));
     const img = new lib.HeifDecoder().decode(bytes)[0];
     if (!img) throw new Error('no picture inside');
     const w = img.get_width(), h = img.get_height();
@@ -23,6 +23,7 @@ onmessage = async e => {
     const ctx = canvas.getContext('2d', { colorSpace, alpha: false });
     const data = new ImageData(w, h, { colorSpace });
     await new Promise((ok, no) => img.display(data, d => d ? ok() : no(new Error('could not decode'))));
+    img.free();
     ctx.putImageData(data, 0, 0);
     postMessage({ blob: await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 }) });
   } catch (err) {

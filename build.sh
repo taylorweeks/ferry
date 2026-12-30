@@ -1,3 +1,6 @@
 #!/bin/sh
-# Builds Ferry.exe. Needs only Go 1.24 or newer; works on Windows (Git Bash), Mac or Linux.
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o Ferry.exe .
+# Builds Ferry.exe. Needs Go 1.25 or newer and a MinGW-w64 C compiler
+# (MSYS2 on Windows, or gcc-mingw-w64-x86-64 on Linux).
+export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="${CC:-x86_64-w64-mingw32-gcc}"
+export CGO_CFLAGS="${CGO_CFLAGS:--O2}"
+go build -trimpath -tags no_gstreamer -ldflags "-s -w -H windowsgui -extldflags=-static" -o Ferry.exe .

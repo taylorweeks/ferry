@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "2.0"
+	version   = "3.0"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -52,6 +52,10 @@ func callRunning(cfg Config, path string, body any) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--airplay" {
+		tvMain(sendToTV)
+		return
+	}
 	quiet := false
 	var send []string
 	for i := 1; i < len(os.Args); i++ {
@@ -104,6 +108,7 @@ func main() {
 		}
 	}
 	a.applySystemSettings()
+	go pruneThumbs()
 	go func() {
 		s := &http.Server{Handler: a.phoneHandler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.Default()}
 		log.Print("phone server stopped: ", s.Serve(phoneL))

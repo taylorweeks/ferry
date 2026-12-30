@@ -3,15 +3,20 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"image"
+	"image/jpeg"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testApp(t *testing.T) *App {
@@ -43,6 +48,115 @@ func do(h http.Handler, method, url, body, remote string, hdr ...string) *httpte
 }
 
 const lan = "192.168.1.20:5000"
+
+func TestTV(t *testing.T) {
+	a := testApp(t)
+	for _, bad := range []string{"", "8.8.8.8", "tv.example.com", "192.168.1.5:22", "-h"} {
+		if a.startTV("", bad, false) == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if a.answerTV("1234") == nil {
+		t.Error("took a code with no TV waiting")
+	}
+	a.tv.run, a.tv.now = 7, tvStatus{Status: "connecting"}
+	a.tvEvent(6, tvEvent{Event: "on"})
+	if a.tv.now.Status != "connecting" {
+		t.Error("an old connection changed the status")
+	}
+	a.tvEvent(7, tvEvent{Event: "error", Kind: "identity"})
+	a.tvEvent(7, tvEvent{Event: "ended"})
+	if n := a.tv.now; n.Status != "error" || !n.Again || n.Error != tvErrors["identity"] {
+		t.Error(n)
+	}
+	a.foundTV(TV{ID: "1", Name: "A"})
+	a.foundTV(TV{ID: "1", Name: "B"})
+	if len(a.tv.list) != 1 || a.tv.list[0].Name != "B" {
+		t.Error(a.tv.list)
+	}
+}
+
+// Waiting requests must wake for news, and a slow phone must not block others.
+func TestWait(t *testing.T) {
+	a := testApp(t)
+	h, p := a.phoneHandler(), "/p/"+a.cfg.Token
+	do(h, "GET", p+"/state", "", lan)
+	v := strconv.FormatUint(a.ver, 10)
+	got := make(chan string, 1)
+	go func() { got <- do(h, "GET", p+"/state?v="+v, "", lan).Body.String() }()
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-got:
+		t.Fatal("answered with nothing new")
+	default:
+	}
+	a.queue(&Item{ID: "x", Kind: "text", Text: "hello"})
+	select {
+	case s := <-got:
+		if !strings.Contains(s, "hello") {
+			t.Error(s)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("news never arrived")
+	}
+}
+
+// The window reads these lists directly, so none may be null.
+func TestStateHasNoNulls(t *testing.T) {
+	a := testApp(t)
+	k := []string{"Host", "127.0.0.1:" + pcPort, "X-Ferry-Key", a.cfg.PCKey}
+	for _, u := range []string{"/state", "/tools"} {
+		if s := do(a.pcHandler(), "GET", u, "", "127.0.0.1:1", k...).Body.String(); strings.Contains(s, "null") {
+			t.Error(u, s)
+		}
+	}
+	if s := do(a.phoneHandler(), "GET", "/p/"+a.cfg.Token+"/state", "", lan).Body.String(); strings.Contains(s, "null") {
+		t.Error(s)
+	}
+}
+
+func TestThumb(t *testing.T) {
+	a := testApp(t)
+	_ = a
+	src := image.NewRGBA(image.Rect(0, 0, 900, 600)) // red on the left, blue on the right
+	for i := 0; i < len(src.Pix); i += 4 {
+		if i/4%900 < 450 {
+			src.Pix[i] = 255
+		} else {
+			src.Pix[i+2] = 255
+		}
+		src.Pix[i+3] = 255
+	}
+	var b bytes.Buffer
+	jpeg.Encode(&b, src, nil)
+	tiff := []byte("II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
+	p := filepath.Join(t.TempDir(), "a.jpg")
+	os.WriteFile(p, withExif(b.Bytes(), tiff), 0o600)
+	for range 2 { // made, then read back
+		out, err := thumbnail(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := jpeg.Decode(bytes.NewReader(out))
+		if err != nil || m.Bounds().Dx() != 320 || m.Bounds().Dy() != 320 {
+			t.Fatal(err, m.Bounds())
+		}
+		// Turned a quarter clockwise, left becomes top.
+		r, _, bl, _ := m.At(160, 20).RGBA()
+		r2, _, bl2, _ := m.At(160, 300).RGBA()
+		if r < bl || r2 > bl2 {
+			t.Error("not turned the right way")
+		}
+	}
+	if _, err := thumbnail(filepath.Join(t.TempDir(), "none.jpg")); err == nil {
+		t.Error("made a picture from nothing")
+	}
+}
+
+func FuzzOrientation(f *testing.F) {
+	f.Add([]byte("\xff\xd8\xff\xe1\x00\x22Exif\x00\x00II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00"))
+	f.Fuzz(func(t *testing.T, b []byte) { jpegOrientation(bufio.NewReader(bytes.NewReader(b))) })
+}
 
 func TestSafeName(t *testing.T) {
 	for in, want := range map[string]string{

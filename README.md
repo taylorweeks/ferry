@@ -1,10 +1,10 @@
 # Ferry
 
-Move photos, files, text and links between a Windows PC and an iPhone or iPad. No account, no cable, and nothing to install on the phone.
+Move photos, files, text and links between a Windows PC and an iPhone or iPad, and show the PC's screen on an Apple TV. No account, no cable, and nothing to install on the phone or TV.
 
 ## Download
 
-1. **[Download Ferry.exe](https://github.com/taylorweeks/ferry/raw/main/Ferry.exe)** (10 MB). If the link says "not found", sign in to GitHub first.
+1. **[Download Ferry.exe](https://github.com/taylorweeks/ferry/raw/main/Ferry.exe)** (12 MB). If the link says "not found", sign in to GitHub first.
 2. Move it somewhere permanent, like Documents, then open it.
 3. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**.
 4. If Windows asks about network access, allow **private networks** only.
@@ -18,7 +18,8 @@ Move photos, files, text and links between a Windows PC and an iPhone or iPad. N
 - Sends text and links, and shares copy and paste
 - Turns HEIC photos into JPGs, keeping the date and place
 - Walks you through setting up the iPhone Share menu and automatic photo saving
-- Guides you to other free apps for AirPlay, real AirDrop, iMessage and using an iPad as a second screen
+- Shows your screen, with sound, on an Apple TV or a TV with AirPlay
+- Guides you to other free apps for showing an iPhone on the PC, real AirDrop, iMessage and using an iPad as a second screen
 
 ## Privacy
 
@@ -28,8 +29,18 @@ Files go straight between your devices on your own Wi-Fi. They aren't encrypted 
 
 Turn off the switches under "On this PC" in Settings, quit Ferry from its icon by the clock, then delete `Ferry.exe` and `%APPDATA%\Ferry`.
 
+## Show your screen on a TV
+
+![Connecting to a TV](docs/tv.png)
+
+Open **Show on TV**, pick your TV, and type the code it shows the first time. The picture is 1080p. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
+
+If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
+
 ## Build it yourself
 
-Install Go 1.24 or newer and run `./build.sh`. Run the tests with `go test .` on Mac or Linux.
+You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test .` on Mac or Linux.
 
-Ferry includes [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) and [libheif-js](https://github.com/catdad-experiments/libheif-js) (LGPL-3.0). Their licenses are in `licenses`. Ferry isn't affiliated with Apple.
+## Credits
+
+Screen mirroring is built on [doubletake](https://github.com/omarroth/doubletake) (LGPL-3.0-or-later). Its source and Ferry's changes to it are in `airplay`. Ferry also includes [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), [libheif-js](https://github.com/catdad-experiments/libheif-js) (LGPL-3.0) and the Go libraries in `go.mod`. Licenses are in `licenses`. Ferry isn't affiliated with Apple.

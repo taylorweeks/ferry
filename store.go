@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,8 @@ type Config struct {
 	RightMenu bool   `json:"rightMenu"`
 	Startup   bool   `json:"startup"`
 	StartMenu bool   `json:"startMenu"`
+	TVSound   bool   `json:"tvSound"`
+	TVSmooth  bool   `json:"tvSmooth"`
 	Paired    bool   `json:"paired"`
 }
 
@@ -42,7 +46,7 @@ func dataDir() string {
 
 func loadConfig() (Config, error) {
 	home, _ := os.UserHomeDir()
-	c := Config{JPG: true, Clip: true, Notify: true, Folder: filepath.Join(home, "Downloads", "Ferry")}
+	c := Config{JPG: true, Clip: true, Notify: true, TVSound: true, Folder: filepath.Join(home, "Downloads", "Ferry")}
 	b, err := os.ReadFile(filepath.Join(dataDir(), "config.json"))
 	if err == nil {
 		if e := json.Unmarshal(b, &c); e != nil {
@@ -83,12 +87,73 @@ type Item struct {
 }
 
 type App struct {
-	mu       sync.Mutex
-	saveMu   sync.Mutex
-	cfg      Config
-	out, in  []*Item
-	lastSeen time.Time
-	tmp      string
+	mu      sync.Mutex
+	saveMu  sync.Mutex
+	tvTurn  sync.Mutex // one TV connection starts at a time
+	cfg     Config
+	out, in []*Item
+	tmp     string
+	tv      tvControl
+
+	// The windows ask for news and the answer waits until there is some.
+	ver     uint64
+	news    chan struct{}
+	phones  int  // open phone pages
+	online  bool // a phone page is open, or was a moment ago
+	offline *time.Timer
+}
+
+// changedLocked wakes everything waiting for news. a.mu must be held.
+func (a *App) changedLocked() {
+	a.ver++
+	close(a.news)
+	a.news = make(chan struct{})
+}
+
+// wait returns when something is newer than version v, or after max.
+func (a *App) wait(ctx context.Context, v string, max time.Duration) {
+	a.mu.Lock()
+	now, news := strconv.FormatUint(a.ver, 10), a.news
+	a.mu.Unlock()
+	if v != now {
+		return
+	}
+	t := time.NewTimer(max)
+	defer t.Stop()
+	select {
+	case <-news:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// phoneHere notes an open phone page until the returned function runs.
+func (a *App) phoneHere() func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.phones++
+	if a.offline != nil {
+		a.offline.Stop()
+	}
+	if !a.online {
+		a.online = true
+		a.changedLocked()
+	}
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.phones--; a.phones > 0 {
+			return
+		}
+		a.offline = time.AfterFunc(5*time.Second, func() { // it may just be asking again
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.phones == 0 && a.online {
+				a.online = false
+				a.changedLocked()
+			}
+		})
+	}
 }
 
 func newApp(c Config) *App {
@@ -97,7 +162,7 @@ func newApp(c Config) *App {
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		log.Print(err)
 	}
-	return &App{cfg: c, tmp: tmp, in: recent(c)}
+	return &App{cfg: c, tmp: tmp, in: recent(c), ver: 1, news: make(chan struct{})}
 }
 
 // recent lists the newest files already in the received folder.
@@ -125,7 +190,19 @@ func isHeic(name string) bool {
 	return e == ".heic" || e == ".heif"
 }
 
-func (a *App) cleanup() { os.RemoveAll(a.tmp) }
+func (a *App) cleanup() {
+	a.stopTV()
+	os.RemoveAll(a.tmp)
+}
+
+// Moving files in big pieces means far fewer trips to the disk and network.
+var buffers = sync.Pool{New: func() any { b := make([]byte, 512<<10); return &b }}
+
+func copyAll(w io.Writer, r io.Reader) (int64, error) {
+	b := buffers.Get().(*[]byte)
+	defer buffers.Put(b)
+	return io.CopyBuffer(struct{ io.Writer }{w}, struct{ io.Reader }{r}, *b)
+}
 
 func (a *App) config() Config {
 	a.mu.Lock()
@@ -142,6 +219,7 @@ func (a *App) setConfig(f func(*Config)) error {
 		return err
 	}
 	a.cfg = c
+	a.changedLocked()
 	return nil
 }
 
@@ -252,7 +330,7 @@ func (a *App) receive(name string, r io.Reader, want int64) (*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	n, err := io.Copy(f, r)
+	n, err := copyAll(f, r)
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -280,6 +358,7 @@ func (a *App) arrived(it *Item) {
 		a.in = a.in[:200]
 	}
 	on := a.cfg.Notify
+	a.changedLocked()
 	a.mu.Unlock()
 	if on {
 		if it.Kind == "text" {
@@ -314,6 +393,7 @@ func (a *App) queue(it *Item) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.out = append([]*Item{it}, a.out...)
+	a.changedLocked()
 }
 
 func find(list []*Item, id string) *Item {
@@ -325,13 +405,29 @@ func find(list []*Item, id string) *Item {
 	return nil
 }
 
-func (a *App) item(out bool, id string) *Item {
+// item returns a copy, so it can be read without holding the lock.
+func (a *App) item(out bool, id string) (Item, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	l := a.in
 	if out {
-		return find(a.out, id)
+		l = a.out
 	}
-	return find(a.in, id)
+	if it := find(l, id); it != nil {
+		return *it, true
+	}
+	return Item{}, false
+}
+
+// copies is a snapshot of a list. a.mu must be held.
+func copies(l []*Item, keep func(*Item) bool) []Item {
+	c := make([]Item, 0, len(l))
+	for _, it := range l {
+		if keep == nil || keep(it) {
+			c = append(c, *it)
+		}
+	}
+	return c
 }
 
 func (a *App) remove(id string) {
@@ -343,15 +439,19 @@ func (a *App) remove(id string) {
 				os.RemoveAll(filepath.Dir(it.path))
 			}
 			a.out = append(a.out[:i:i], a.out[i+1:]...)
+			a.changedLocked()
 			return
 		}
 	}
 }
 
-func (a *App) markTaken(it *Item) {
+func (a *App) markTaken(id string, gone bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	it.Taken = true
+	if it := find(a.out, id); it != nil && (!it.Taken || gone) {
+		it.Taken, it.gone = true, it.gone || gone
+		a.changedLocked()
+	}
 }
 
 // addresses lists this PC's local addresses, the one used for the internet first.
@@ -361,7 +461,7 @@ func addresses() []string {
 		first = c.LocalAddr().(*net.UDPAddr).IP.String()
 		c.Close()
 	}
-	var l []string
+	l := []string{} // never null, which the window can't read
 	if ip := net.ParseIP(first); ip != nil && !ip.IsLoopback() {
 		l = append(l, first)
 	}

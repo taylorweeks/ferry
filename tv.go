@@ -1,0 +1,299 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Showing the screen on a TV runs in a second copy of Ferry.exe, so trouble
+// there can't take down file sending. The two talk in lines of JSON.
+
+type TV struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Model string `json:"model"`
+	IP    string `json:"ip"`
+	Port  int    `json:"port"`
+}
+
+type tvOptions struct {
+	TV     TV     `json:"tv"`
+	Creds  string `json:"creds"`
+	Sound  bool   `json:"sound"`
+	Smooth bool   `json:"smooth"`
+	Again  bool   `json:"again"`
+}
+
+type tvEvent struct {
+	Event string `json:"event"` // name, pin, password, on, error
+	Name  string `json:"name,omitempty"`
+	Sound bool   `json:"sound,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+}
+
+// tvStatus is what the window shows.
+type tvStatus struct {
+	Status  string `json:"status"` // "", connecting, pin, password, on, error
+	TV      TV     `json:"tv"`
+	Sound   bool   `json:"sound"`
+	Error   string `json:"error,omitempty"`
+	Again   bool   `json:"again,omitempty"`   // offer to pair again
+	Dropped bool   `json:"dropped,omitempty"` // it was working before
+}
+
+type tvControl struct {
+	list     []TV
+	scanning bool
+	stopScan *time.Timer
+	now      tvStatus
+	run      int // counts connections, so an old one can't change the status
+	in       io.WriteCloser
+	done     chan struct{}
+	proc     *os.Process
+}
+
+var tvErrors = map[string]string{
+	"unreachable": "Ferry can't reach that TV. Check that it's on, awake, and on the same Wi-Fi as this PC.",
+	"code":        "That code didn't work. Try again to get a new one.",
+	"identity":    "This doesn't look like the TV you paired with before. If you reset or replaced it, pair again.",
+	"setup":       `The TV turned down the connection. On the TV, open Settings, then "AirPlay and HomeKit", and check that AirPlay is on.`,
+	"capture":     `Windows couldn't record the screen. If this is an "N" edition of Windows, add the Media Feature Pack in Windows Settings.`,
+	"lost":        "The connection to the TV dropped.",
+}
+
+const tvCrash = `Showing the screen stopped unexpectedly. Details are in airplay.log, in %APPDATA%\Ferry.`
+
+// scanTVs looks for TVs for a while. The window repeats it while it's needed.
+func (a *App) scanTVs() {
+	const long = 40 * time.Second
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tv.scanning {
+		a.tv.stopScan.Reset(long)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.tv.scanning, a.tv.list, a.tv.stopScan = true, nil, time.AfterFunc(long, cancel)
+	a.changedLocked()
+	go func() {
+		err := browseTVs(ctx, a.foundTV)
+		if err != nil && ctx.Err() == nil {
+			log.Print("looking for TVs: ", err)
+		}
+		cancel()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.tv.stopScan.Stop()
+		a.tv.scanning = false
+		a.changedLocked()
+	}()
+}
+
+func (a *App) foundTV(t TV) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, x := range a.tv.list {
+		if x.ID == t.ID {
+			if x != t {
+				a.tv.list[i] = t
+				a.changedLocked()
+			}
+			return
+		}
+	}
+	a.tv.list = append(a.tv.list, t)
+	a.changedLocked()
+}
+
+// startTV connects to a found TV by ID, or to one by its address.
+func (a *App) startTV(id, address string, again bool) error {
+	a.tvTurn.Lock()
+	defer a.tvTurn.Unlock()
+	a.stopTV()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var t TV
+	for _, x := range append([]TV{a.tv.now.TV}, a.tv.list...) {
+		if id != "" && x.ID == id {
+			t = x
+		}
+	}
+	if address != "" {
+		ip, err := netip.ParseAddr(strings.TrimSpace(address))
+		if err != nil || !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+			return errors.New("Enter the TV's address on your network, like 192.168.1.50.")
+		}
+		t = TV{Name: "TV at " + ip.String(), IP: ip.String(), Port: 7000}
+	}
+	if t.IP == "" {
+		return errors.New("That TV isn't there any more. Look for it again.")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	logFile, err := os.Create(filepath.Join(dataDir(), "airplay.log"))
+	if err != nil {
+		return err
+	}
+	defer logFile.Close() // the second copy keeps its own handle
+	cmd := exec.Command(exe, "--airplay")
+	cmd.Stderr = logFile
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	c := a.cfg
+	a.tv.run++
+	run, done := a.tv.run, make(chan struct{})
+	a.tv.in, a.tv.done, a.tv.proc, a.tv.now = in, done, cmd.Process, tvStatus{Status: "connecting", TV: t}
+	a.changedLocked()
+	b, _ := json.Marshal(tvOptions{TV: t, Creds: filepath.Join(dataDir(), "tvs.json"), Sound: c.TVSound, Smooth: c.TVSmooth, Again: again})
+	go func() {
+		defer close(done)
+		in.Write(append(b, '\n'))
+		for sc := bufio.NewScanner(out); sc.Scan(); {
+			var e tvEvent
+			if json.Unmarshal(sc.Bytes(), &e) == nil {
+				a.tvEvent(run, e)
+			}
+		}
+		if err := cmd.Wait(); err != nil {
+			log.Print("airplay: ", err)
+		}
+		a.tvEvent(run, tvEvent{Event: "ended"})
+	}()
+	return nil
+}
+
+func (a *App) tvEvent(run int, e tvEvent) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if run != a.tv.run {
+		return // from a connection that was already stopped
+	}
+	n := &a.tv.now
+	switch e.Event {
+	case "name":
+		if e.Name != "" {
+			n.TV.Name = e.Name
+		}
+	case "pin", "password":
+		n.Status = e.Event
+	case "on":
+		n.Status, n.Sound = "on", e.Sound
+	case "error":
+		n.Status, n.Error, n.Again, n.Dropped = "error", tvErrors[e.Kind], e.Kind == "identity", e.Kind == "lost"
+	case "ended":
+		if n.Status == "error" {
+			return
+		}
+		n.Status, n.Error = "error", tvCrash
+	}
+	a.changedLocked()
+}
+
+// answerTV passes on the code typed in the window.
+func (a *App) answerTV(code string) error {
+	code = strings.TrimSpace(code)
+	if code == "" || strings.ContainsAny(code, "\r\n") {
+		return errors.New("Type the code from the TV.")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.tv.now.Status; s != "pin" && s != "password" {
+		return errors.New("The TV isn't waiting for a code any more. Connect again.")
+	}
+	a.tv.now.Status = "connecting"
+	a.changedLocked()
+	_, err := io.WriteString(a.tv.in, code+"\n")
+	return err
+}
+
+// stopTV ends the connection and waits for the TV to be told.
+func (a *App) stopTV() {
+	a.mu.Lock()
+	t := a.tv
+	a.tv.run++
+	a.tv.in, a.tv.done, a.tv.proc = nil, nil, nil
+	if a.tv.now.Status != "" {
+		a.tv.now = tvStatus{TV: a.tv.now.TV}
+		a.changedLocked()
+	}
+	a.mu.Unlock()
+	if t.proc == nil {
+		return
+	}
+	t.in.Close() // asks the second copy to finish
+	select {
+	case <-t.done:
+	case <-time.After(6 * time.Second):
+		t.proc.Kill()
+		<-t.done
+	}
+}
+
+func (a *App) tvBusy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.tv.proc != nil
+}
+
+// tvMain is the second copy of Ferry. It ends when its input closes, which
+// also happens if the main copy goes away.
+func tvMain(send func(context.Context, tvOptions, func(kind string) (string, error), func(name string), func(sound bool)) (kind string, err error)) {
+	log.SetOutput(os.Stderr)
+	out := json.NewEncoder(os.Stdout)
+	in := bufio.NewReader(os.Stdin)
+	line, err := in.ReadBytes('\n')
+	var opt tvOptions
+	if err != nil || json.Unmarshal(line, &opt) != nil {
+		os.Exit(2)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	answers := make(chan string)
+	go func() {
+		defer cancel()
+		for {
+			l, err := in.ReadString('\n')
+			if err != nil {
+				return
+			}
+			select {
+			case answers <- strings.TrimRight(l, "\r\n"):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	kind, err := send(ctx, opt, func(kind string) (string, error) {
+		out.Encode(tvEvent{Event: kind})
+		select {
+		case s := <-answers:
+			return s, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}, func(name string) { out.Encode(tvEvent{Event: "name", Name: name}) }, func(sound bool) { out.Encode(tvEvent{Event: "on", Sound: sound}) })
+	if err != nil && ctx.Err() == nil {
+		log.Print(err)
+		out.Encode(tvEvent{Event: "error", Kind: kind})
+	}
+}

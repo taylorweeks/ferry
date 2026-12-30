@@ -141,7 +141,7 @@ $('photos').onclick = () => $('fPhotos').click(); $('files').onclick = () => $('
 $('fPhotos').onchange = $('fFiles').onchange = send;
 
 // ----- collecting -----
-const done = i => post('done', { id: i.id }).then(load);
+const done = i => post('done', { id: i.id });
 function draw(items) {
   $('wait').hidden = !items.length;
   $('items').replaceChildren(...items.map(i => {
@@ -160,16 +160,28 @@ function draw(items) {
       el('div', { className: 'row' }, el('a', { className: 'btn' + (photo ? '' : ' main'), textContent: photo ? 'Save to Files' : 'Save', href: u }), clear));
   }));
 }
-async function load() {
+let v = '', asking = null;
+// Each request waits until something changes. It stops while the page is hidden.
+async function follow() {
+  if (asking) return;
+  while (!document.hidden) {
+    asking = new AbortController();
+    if (!await ask(asking.signal)) await new Promise(f => setTimeout(f, 3000));
+  }
+  asking = null;
+}
+async function ask(signal) {
   try {
-    const r = await fetch(base + 'state');
-    if (r.status === 403) { $('who').textContent = 'Not connected. Scan the code in Ferry on your PC again.'; return }
+    const r = await fetch(base + 'state?v=' + v, { signal });
+    if (r.status === 403) { $('who').textContent = 'Not connected. Scan the code in Ferry on your PC again.'; v = ''; return }
     const s = await r.json(), k = JSON.stringify(s.items);
+    v = s.v;
     $('who').textContent = 'Connected to ' + s.pc;
     $('tGet').hidden = !s.clip;
     if (k !== last) { last = k; draw(s.items) }
     if (!host) { host = s.pc; tryName() }
-  } catch { $('who').textContent = lost }
+    return true;
+  } catch { v = ''; if (!document.hidden) $('who').textContent = lost }
 }
 
 // ----- text -----
@@ -245,8 +257,8 @@ async function tryName() {
     if (await (await fetch(u + '/ping', { signal: c.signal })).text() === 'ferry') { addr = u + base; byName = true; if (!$('guide').hidden) drawStep() }
   } catch { }
 }
-load(); setInterval(() => { if (!document.hidden) load() }, 3000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load() });
+follow();
+document.addEventListener('visibilitychange', () => { if (document.hidden) asking?.abort(); else { asking?.abort(); follow() } });
 </script>
 </body>
 </html>

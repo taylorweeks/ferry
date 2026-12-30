@@ -462,7 +462,14 @@ func runTray(a *App) {
 	menu := func(wnd uintptr) {
 		m, _, _ := pCreatePopupMenu.Call()
 		defer pDestroyMenu.Call(m)
-		for i, s := range []string{"Open Ferry", "Show received files", "", "Quit Ferry"} {
+		stop := "Stop showing on TV"
+		if !a.tvBusy() {
+			stop = "-"
+		}
+		for i, s := range []string{"Open Ferry", "Show received files", stop, "", "Quit Ferry"} {
+			if s == "-" {
+				continue
+			}
 			if s == "" {
 				pAppendMenu.Call(m, 0x800, 0, 0)
 				continue
@@ -480,7 +487,9 @@ func runTray(a *App) {
 			go a.showWindow()
 		case 2:
 			go a.openFolder()
-		case 4:
+		case 3:
+			go a.stopTV()
+		case 5:
 			pDestroyWindow.Call(wnd)
 		}
 	}
