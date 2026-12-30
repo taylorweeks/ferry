@@ -34,7 +34,7 @@ const (
 
 	// A still screen is sent for a moment longer, so the picture gets sharp,
 	// and then only now and again.
-	settle     = time.Second
+	settle     = 250 * time.Millisecond
 	stillEvery = 500 * time.Millisecond
 )
 
@@ -77,6 +77,13 @@ func (v *Video) capture(ctx context.Context) error {
 	}
 }
 
+// look is one reading of the screen.
+type look struct {
+	at      time.Time
+	changed bool
+	status  C.int32_t
+}
+
 func (v *Video) captureBy(ctx context.Context, w way) error {
 	gop := 2 * v.fps
 	kbps := v.kbps.Load()
@@ -88,17 +95,63 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 	}
 	defer C.dt_video_close(enc)
 
+	ctx, stop := context.WithCancel(ctx)
 	every := time.Second / time.Duration(v.fps)
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	read := func() (l look, ok bool) {
+		select {
+		case <-ctx.Done():
+			return l, false
+		case <-tick.C:
+		}
+		var changed C.int
+		l.at = time.Now()
+		l.status = C.dt_video_grab(enc, &changed)
+		l.changed = changed != 0
+		return l, true
+	}
+	next := read
+	if w.encode == 0 {
+		// Windows makes us wait for the screen, so encode in the meantime.
+		looks := make(chan look)
+		go func() {
+			defer close(looks)
+			runtime.LockOSThread() // for good, so that GDI's things go with the thread
+			for {
+				l, ok := read()
+				if !ok {
+					return
+				}
+				select {
+				case looks <- l:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		defer func() {
+			for range looks {
+			}
+		}()
+		next = func() (look, bool) { l, ok := <-looks; return l, ok }
+	}
+	defer stop()
+
 	origin := time.Now()
 	var base time.Duration // turns the encoder's times into ours
 	var changed, sent, stuck time.Time
 	for n, made := 0, 0; ; {
-		select {
-		case <-ctx.Done():
+		l, ok := next()
+		if !ok {
 			return nil
-		case <-tick.C:
+		}
+		if l.status < 0 {
+			return hresult("read the screen", l.status)
+		}
+		now := l.at
+		if l.changed {
+			changed = now
 		}
 		if len(v.pictures) == cap(v.pictures) {
 			continue // the network is behind, so skip this picture before encoding it
@@ -108,14 +161,6 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 			if status := C.dt_video_bitrate(enc, C.int(kbps*1000)); status < 0 {
 				log.Print(hresult("change the video bitrate", status))
 			}
-		}
-		now := time.Now()
-		var different C.int
-		if status := C.dt_video_grab(enc, &different); status < 0 {
-			return hresult("read the screen", status)
-		}
-		if different != 0 {
-			changed = now
 		}
 		key := v.wantKey.Swap(false) || n%gop == 0
 		if !key && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {

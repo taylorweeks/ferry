@@ -349,6 +349,7 @@ HRESULT dt_screen_grab(DTScreen *s, BOOL *changed) {
 
 HRESULT dt_screen_memory(DTScreen *s, BYTE *nv12) {
     if (s->device) return dt_card_memory(s, nv12);
+    if (!s->now.pixels) return S_FALSE;
     dt_gdi_memory(s, nv12);
     return S_OK;
 }

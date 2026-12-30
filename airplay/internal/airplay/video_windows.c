@@ -39,7 +39,7 @@ static HRESULT dt_load(void) {
     return S_OK;
 }
 
-#define DT_PICTURES 3
+#define DT_PICTURES 4
 #define DT_OUTPUT_WAIT 10 // ms
 
 typedef struct {
@@ -57,9 +57,12 @@ typedef struct {
     IMFVideoSampleAllocatorEx *textures;
     int wanted, ready, inside;
 
-    // The encoder on the processor takes pictures from memory.
+    // The encoder on the processor takes pictures from memory. One thread
+    // reads the screen into them while another encodes.
     IMFMediaBuffer *pictures[DT_PICTURES];
     IMFMediaBuffer *picture; // the latest of them
+    SRWLOCK turn;            // for picture
+    BOOL missed;             // a change that found no free picture
 
     BYTE *encoded;
     size_t capacity;
@@ -272,6 +275,7 @@ static HRESULT dt_picture(DTVideo *v, IMFMediaBuffer **buffer) {
 int32_t dt_video_grab(DTVideo *v, int *changed) {
     BOOL different;
     HRESULT hr = dt_screen_grab(&v->screen, &different);
+    different |= v->missed;
     if (hr == S_OK && different && !v->manager) {
         IMFMediaBuffer *next = NULL;
         BYTE *data;
@@ -281,8 +285,13 @@ int32_t dt_video_grab(DTVideo *v, int *changed) {
             hr = dt_screen_memory(&v->screen, data);
             IMFMediaBuffer_Unlock(next);
         }
-        if (hr == S_OK) v->picture = next;
-        else different = FALSE;
+        if (hr == S_OK) {
+            AcquireSRWLockExclusive(&v->turn);
+            v->picture = next;
+            ReleaseSRWLockExclusive(&v->turn);
+        }
+        v->missed = hr != S_OK;
+        different = !v->missed;
     }
     *changed = different;
     return hr;
@@ -332,9 +341,12 @@ int32_t dt_video_input(DTVideo *v, int64_t pts, int64_t duration) {
         RELEASE(dxgi);
         RELEASE(buffer);
     } else {
-        if (!v->picture) return 2;
-        hr = mf.MFCreateSample(&sample);
-        if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(sample, v->picture);
+        AcquireSRWLockExclusive(&v->turn);
+        BOOL empty = !v->picture;
+        hr = empty ? S_OK : mf.MFCreateSample(&sample);
+        if (SUCCEEDED(hr) && !empty) hr = IMFSample_AddBuffer(sample, v->picture);
+        ReleaseSRWLockExclusive(&v->turn);
+        if (empty) return 2;
     }
     if (hr == S_OK) hr = IMFSample_SetSampleTime(sample, pts);
     if (hr == S_OK) hr = IMFSample_SetSampleDuration(sample, duration);
