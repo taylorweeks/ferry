@@ -28,13 +28,6 @@ func (r *ReceiverIdentity) valid() bool {
 	return r != nil && len(r.PublicKey) == ed25519.PublicKeySize
 }
 
-func (r *ReceiverIdentity) clone() *ReceiverIdentity {
-	if r == nil {
-		return nil
-	}
-	return &ReceiverIdentity{ID: r.ID, PublicKey: append(ed25519.PublicKey(nil), r.PublicKey...)}
-}
-
 // ErrReceiverNotAuthenticated means a receiver failed to prove it is the one
 // this machine paired with -- or there was nothing to check it against.
 //

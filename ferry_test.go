@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ferry/airplay"
 )
 
 func testApp(t *testing.T) *App {
@@ -64,13 +66,13 @@ func TestTV(t *testing.T) {
 	if a.tv.now.Status != "connecting" {
 		t.Error("an old connection changed the status")
 	}
-	a.tvEvent(7, tvEvent{Event: "error", Kind: "identity"})
+	a.tvEvent(7, tvEvent{Event: "error", Why: airplay.ErrIdentity})
 	a.tvEvent(7, tvEvent{Event: "ended"})
-	if n := a.tv.now; n.Status != "error" || !n.Again || n.Error != tvErrors["identity"] {
+	if n := a.tv.now; n.Status != "error" || !n.Again || n.Error != tvErrors[airplay.ErrIdentity] {
 		t.Error(n)
 	}
-	a.foundTV(TV{ID: "1", Name: "A"})
-	a.foundTV(TV{ID: "1", Name: "B"})
+	a.foundTV(airplay.TV{ID: "1", Name: "A"})
+	a.foundTV(airplay.TV{ID: "1", Name: "B"})
 	if len(a.tv.list) != 1 || a.tv.list[0].Name != "B" {
 		t.Error(a.tv.list)
 	}

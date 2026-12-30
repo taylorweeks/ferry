@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.0"
+	version   = "3.1"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -53,7 +53,7 @@ func callRunning(cfg Config, path string, body any) error {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--airplay" {
-		tvMain(sendToTV)
+		tvMain()
 		return
 	}
 	quiet := false

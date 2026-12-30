@@ -3,16 +3,15 @@ package airplay
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 )
 
-// SavedCredentials holds the persistent pairing credentials and optional
-// screencast restore state for a single device.
+// SavedCredentials is one saved pairing.
 type SavedCredentials struct {
 	PairingID       string          `json:"pairing_id"`
 	Ed25519Public   []byte          `json:"ed25519_public"`
@@ -26,37 +25,6 @@ type SavedCredentials struct {
 	// not used to verify -- the receiver is paired with again instead.
 	ReceiverID        string `json:"receiver_id,omitempty"`
 	ReceiverPublicKey []byte `json:"receiver_ed25519_public,omitempty"`
-	RestoreToken      string `json:"restore_token,omitempty"`
-}
-
-// PairingProtocol is the pair-verify wire protocol negotiated when credentials
-// were created. It must be restored before reusing the keys: HAP pair-verify
-// enables encrypted control framing, while raw AirPlay pair-verify does not.
-type PairingProtocol string
-
-const (
-	PairingProtocolUnknown PairingProtocol = ""
-	PairingProtocolHAP     PairingProtocol = "hap"
-	PairingProtocolRaw     PairingProtocol = "raw"
-)
-
-// DefaultCredentialsPath returns ~/.config/doubletake/credentials.json.
-func DefaultCredentialsPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".config")
-	}
-	return filepath.Join(dir, "doubletake", "credentials.json")
-}
-
-// Ed25519Keys reconstructs the key pair from saved credentials.
-func (c *SavedCredentials) Ed25519Keys() (ed25519.PublicKey, ed25519.PrivateKey) {
-	if len(c.Ed25519Seed) != ed25519.SeedSize {
-		return nil, nil
-	}
-	priv := ed25519.NewKeyFromSeed(c.Ed25519Seed)
-	return ed25519.PublicKey(c.Ed25519Public), priv
 }
 
 // HasPairingCredentials reports whether the saved entry contains a usable
@@ -90,86 +58,43 @@ func (c *SavedCredentials) UsesRawPairing() bool {
 	return c != nil && c.PairingProtocol == PairingProtocolRaw
 }
 
-// RestorePairingCredentials installs a saved identity and its negotiated wire
-// protocol on the client. Call this before PairVerify.
+// RestorePairingCredentials gets ready for PairVerify. If the receiver's
+// identity wasn't saved, PairVerify refuses, and the caller pairs again.
 func (c *AirPlayClient) RestorePairingCredentials(saved *SavedCredentials) error {
-	if saved == nil || !saved.HasPairingCredentials() {
-		return fmt.Errorf("saved credentials contain no usable pairing identity")
+	if !saved.HasPairingCredentials() {
+		return errors.New("the saved pairing is incomplete")
 	}
-	protocol := saved.PairingProtocol
-	if protocol == PairingProtocolUnknown {
-		// Old credential files predate explicit protocol persistence. Preserve the
-		// previous capability-driven behavior: legacy pairing profiles used raw
-		// pair-verify, while CoreUtils/HAP profiles used encrypted verification.
-		protocol = PairingProtocolHAP
-		if c.info != nil && c.info.PrefersLegacyPairing() {
-			protocol = PairingProtocolRaw
-		}
+	if saved.PairingProtocol != PairingProtocolHAP && saved.PairingProtocol != PairingProtocolRaw {
+		return fmt.Errorf("unknown pairing protocol %q", saved.PairingProtocol)
 	}
-	switch protocol {
-	case PairingProtocolHAP:
-		c.pairingProtocol = pairingProtocolHAP
-	case PairingProtocolRaw:
-		c.pairingProtocol = pairingProtocolRaw
-	default:
-		return fmt.Errorf("saved credentials contain unknown pairing protocol %q", protocol)
-	}
-
-	pub, priv := saved.Ed25519Keys()
-	c.PairingID = saved.PairingID
+	c.protocol, c.PairingID = saved.PairingProtocol, saved.PairingID
 	c.PairKeys = &PairKeys{
-		Ed25519Public:  append(ed25519.PublicKey(nil), pub...),
-		Ed25519Private: append(ed25519.PrivateKey(nil), priv...),
+		Ed25519Public:  saved.Ed25519Public,
+		Ed25519Private: ed25519.NewKeyFromSeed(saved.Ed25519Seed),
 	}
-	// Restored only when present. Without it PairVerify refuses rather than
-	// accept whatever answers, and the caller pairs again to record it.
-	c.receiver = nil
-	c.transientSetup = false
-	c.pairedTransient = false
+	c.receiver, c.transientSetup, c.pairedTransient = nil, false, false
 	if saved.HasReceiverIdentity() {
-		c.receiver = &ReceiverIdentity{
-			ID:        saved.ReceiverID,
-			PublicKey: append(ed25519.PublicKey(nil), saved.ReceiverPublicKey...),
-		}
+		c.receiver = &ReceiverIdentity{ID: saved.ReceiverID, PublicKey: saved.ReceiverPublicKey}
 	}
 	return nil
 }
 
-// CredentialBackend is the storage interface for pairing credentials.
-type CredentialBackend interface {
-	Lookup(deviceID string) (*SavedCredentials, error)
-	Save(deviceID string, creds *SavedCredentials) error
-}
-
-// CredentialStore manages per-device pairing credentials using a pluggable backend.
+// CredentialStore keeps pairings in a JSON file.
 type CredentialStore struct {
-	mu      sync.Mutex
-	backend CredentialBackend
+	path    string
+	devices map[string]*SavedCredentials
 }
 
-// NewCredentialStore creates a credential store backed by a JSON file at path.
 func NewCredentialStore(path string) (*CredentialStore, error) {
-	fb, err := newFileBackend(path)
+	cs := &CredentialStore{path: path, devices: map[string]*SavedCredentials{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return cs, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &CredentialStore{backend: fb}, nil
-}
-
-// NewCredentialStoreWithBackend creates a credential store with the given backend.
-func NewCredentialStoreWithBackend(b CredentialBackend) *CredentialStore {
-	return &CredentialStore{backend: b}
-}
-
-// Lookup returns saved credentials for a device, or nil if not found.
-func (cs *CredentialStore) Lookup(deviceID string) *SavedCredentials {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	creds, err := cs.backend.Lookup(deviceID)
-	if err != nil {
-		return nil
-	}
-	return creds
+	return cs, json.Unmarshal(data, &cs.devices)
 }
 
 // LookupReceiver finds the saved pairing for a receiver, given the device ID
@@ -187,199 +112,41 @@ func (cs *CredentialStore) Lookup(deviceID string) *SavedCredentials {
 // locked keyring as a first contact would pair from scratch with whatever
 // answers.
 func (cs *CredentialStore) LookupReceiver(expectedID, reportedID string) (*SavedCredentials, error) {
+	expected, reported := cs.devices[expectedID], cs.devices[reportedID]
 	if expectedID == "" || strings.EqualFold(expectedID, reportedID) {
-		saved, err := cs.lookup(reportedID)
-		if err != nil || saved != nil || expectedID == "" {
-			return saved, err
+		if reported == nil {
+			return expected, nil
 		}
-		return cs.lookup(expectedID)
+		return reported, nil
 	}
-	saved, err := cs.lookup(expectedID)
-	if err != nil {
-		return nil, err
+	if expected.HasPairingCredentials() {
+		return nil, fmt.Errorf("%w: it names itself %q, not %q", ErrReceiverNotAuthenticated, reportedID, expectedID)
 	}
-	if saved.HasPairingCredentials() {
-		return nil, fmt.Errorf("%w: the device at this address names itself %q, not %q, which this machine "+
-			"paired with (if %q has left and another receiver now has its address, discover again)",
-			ErrReceiverNotAuthenticated, reportedID, expectedID, expectedID)
-	}
-	// Not paired with the receiver meant, so this is a first contact either
-	// way; the device's own ID is what its pairing will be saved under.
-	return cs.lookup(reportedID)
+	// Not paired with the TV that was meant, so this is a first contact either
+	// way. Its pairing is saved under its own ID.
+	return reported, nil
 }
 
-// CheckRAOPReceiver prevents an advertisement from bypassing the saved
-// receiver identity. Classic RAOP media setup cannot verify an AirPlay pairing.
-func (cs *CredentialStore) CheckRAOPReceiver(expectedID, advertisedID string, serviceIDs ...string) error {
-	advertisedIDs := append([]string{advertisedID}, serviceIDs...)
-	if expectedID != "" {
-		matched := slices.ContainsFunc(advertisedIDs, func(id string) bool {
-			return discoveryDeviceID(id) == discoveryDeviceID(expectedID)
-		})
-		if !matched {
-			return fmt.Errorf("%w: expected %q, discovered %q", ErrReceiverNotAuthenticated, expectedID, advertisedID)
-		}
-	}
-	// Saved AirPlay IDs predate RAOP discovery and are stored as reported.
-	// Check both MAC address casings before using an unauthenticated endpoint.
-	checked := make(map[string]struct{})
-	for _, reported := range append(advertisedIDs, expectedID) {
-		for _, id := range []string{reported, strings.ToLower(reported), strings.ToUpper(reported)} {
-			if _, present := checked[id]; id == "" || present {
-				continue
-			}
-			checked[id] = struct{}{}
-			saved, err := cs.lookup(id)
-			if err != nil {
-				return err
-			}
-			if saved.HasPairingCredentials() {
-				return fmt.Errorf("%w: classic RAOP cannot verify the saved pairing for %s", ErrReceiverNotAuthenticated, id)
-			}
-		}
-	}
-	return nil
-}
-
-func (cs *CredentialStore) lookup(deviceID string) (*SavedCredentials, error) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	creds, err := cs.backend.Lookup(deviceID)
-	if err != nil {
-		return nil, fmt.Errorf("read saved pairing for %s: %w", deviceID, err)
-	}
-	return creds, nil
-}
-
-// Len returns the number of stored credential entries.
-// Only supported by the file backend; returns 0 for other backends.
-func (cs *CredentialStore) Len() int {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if fb, ok := cs.backend.(*fileBackend); ok {
-		return len(fb.devices)
-	}
-	return 0
-}
-
-// Save stores credentials for a device.
-func (cs *CredentialStore) Save(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey) error {
-	return cs.savePairing(deviceID, pairingID, pub, priv, PairingProtocolUnknown)
-}
-
-// SavePairing stores credentials together with the protocol which actually
-// completed and the receiver identity that pair-setup proved. New production
-// call sites should use this instead of Save.
-//
-// A pairing is refused without the receiver's identity: saving one would
-// produce credentials that cannot authenticate the receiver they were made
-// with, which is the weakness this field exists to close.
-func (cs *CredentialStore) SavePairing(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol, receiver *ReceiverIdentity) error {
-	if protocol != PairingProtocolHAP && protocol != PairingProtocolRaw {
-		return fmt.Errorf("cannot save unknown pairing protocol %q", protocol)
-	}
-	if !receiver.valid() || (protocol == PairingProtocolHAP && receiver.ID == "") {
-		return fmt.Errorf("cannot save a pairing without the receiver's proven identity")
-	}
-	return cs.savePairingWith(deviceID, pairingID, pub, priv, protocol, receiver)
-}
-
-func (cs *CredentialStore) savePairing(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol) error {
-	return cs.savePairingWith(deviceID, pairingID, pub, priv, protocol, nil)
-}
-
-func (cs *CredentialStore) savePairingWith(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol, receiver *ReceiverIdentity) error {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	creds, err := cs.backend.Lookup(deviceID)
-	if err != nil {
-		return err
-	}
-	if creds == nil {
-		creds = &SavedCredentials{}
-	}
-	creds.PairingID = pairingID
-	creds.Ed25519Public = append([]byte(nil), pub...)
-	creds.Ed25519Seed = append([]byte(nil), priv.Seed()...)
-	if protocol != PairingProtocolUnknown {
-		creds.PairingProtocol = protocol
-	}
-	// Written together with the keys, never left behind from an older
-	// pairing: a new key beside a previous receiver's identity would describe
-	// a pairing that never happened.
-	creds.ReceiverID, creds.ReceiverPublicKey = "", nil
-	if receiver.valid() {
-		creds.ReceiverID = receiver.ID
-		creds.ReceiverPublicKey = append([]byte(nil), receiver.PublicKey...)
-	}
-	return cs.backend.Save(deviceID, creds)
-}
-
-// SaveRestoreToken stores a Wayland screencast restore token for a device.
-func (cs *CredentialStore) SaveRestoreToken(deviceID, restoreToken string) error {
-	if restoreToken == "" {
+// SavePairing stores the pairing c just made. One without a code proves
+// nothing about who the TV is, so there is nothing to save.
+func (cs *CredentialStore) SavePairing(c *AirPlayClient) error {
+	who, keys := c.receiver, c.PairKeys
+	if keys == nil || who == nil {
 		return nil
 	}
-
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	creds, err := cs.backend.Lookup(deviceID)
+	if !who.valid() || c.protocol == PairingProtocolHAP && who.ID == "" {
+		return errors.New("the receiver's identity isn't known")
+	}
+	cs.devices[c.info.DeviceID] = &SavedCredentials{
+		PairingID: c.PairingID, Ed25519Public: keys.Ed25519Public, Ed25519Seed: keys.Ed25519Private.Seed(),
+		PairingProtocol: c.protocol, ReceiverID: who.ID, ReceiverPublicKey: who.PublicKey,
+	}
+	data, err := json.MarshalIndent(cs.devices, "", "  ")
 	if err != nil {
 		return err
 	}
-	if creds == nil {
-		creds = &SavedCredentials{}
+	if err := os.MkdirAll(filepath.Dir(cs.path), 0o700); err != nil {
+		return err
 	}
-	creds.RestoreToken = restoreToken
-	return cs.backend.Save(deviceID, creds)
-}
-
-// fileBackend stores credentials as a JSON file on disk.
-type fileBackend struct {
-	path    string
-	devices map[string]*SavedCredentials
-}
-
-func newFileBackend(path string) (*fileBackend, error) {
-	fb := &fileBackend{
-		path:    path,
-		devices: make(map[string]*SavedCredentials),
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fb, nil
-		}
-		return nil, fmt.Errorf("read credential store: %w", err)
-	}
-	if err := json.Unmarshal(data, &fb.devices); err != nil {
-		return nil, fmt.Errorf("unmarshal credential store: %w", err)
-	}
-	return fb, nil
-}
-
-func (fb *fileBackend) Lookup(deviceID string) (*SavedCredentials, error) {
-	return fb.devices[deviceID], nil
-}
-
-func (fb *fileBackend) Save(deviceID string, creds *SavedCredentials) error {
-	fb.devices[deviceID] = creds
-	return fb.persist()
-}
-
-func (fb *fileBackend) persist() error {
-	dir := filepath.Dir(fb.path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create credential dir: %w", err)
-	}
-	data, err := json.MarshalIndent(fb.devices, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal credential store: %w", err)
-	}
-	if err := os.WriteFile(fb.path, data, 0600); err != nil {
-		return fmt.Errorf("write credential store: %w", err)
-	}
-	return nil
+	return os.WriteFile(cs.path, data, 0o600)
 }

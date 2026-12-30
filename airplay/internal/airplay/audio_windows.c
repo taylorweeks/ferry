@@ -1,5 +1,3 @@
-//go:build cgo && no_gstreamer
-
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>

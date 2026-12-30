@@ -1,247 +1,225 @@
 package airplay
 
 import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
 	"math"
 	"net"
-	"os"
-	"path/filepath"
-	"sync/atomic"
+	"sync"
 	"time"
+
+	"howett.net/plist"
 )
 
-type connectionLatencyHint int8
+// How far ahead of the TV Ferry runs. Wi-Fi needs more room for jitter.
+const (
+	videoLead     = 75 * time.Millisecond
+	audioLead     = 85 * time.Millisecond
+	videoLeadWiFi = 100 * time.Millisecond
+	audioLeadWiFi = 170 * time.Millisecond
+)
+
+// The TV's reports can shorten the sound's lead by these steps.
+var leadSteps = [...]time.Duration{0, 4 * time.Millisecond, 10 * time.Millisecond, 14 * time.Millisecond, 20 * time.Millisecond}
 
 const (
-	connectionLatencyLow    connectionLatencyHint = -1
-	connectionLatencyNormal connectionLatencyHint = 0
-	connectionLatencyHigh   connectionLatencyHint = 1
-
-	// The ordinary screen path selects separate video and audio leads from the
-	// same semantic connection hint.
-	defaultVideoLatencyLow    = 40 * time.Millisecond
-	defaultVideoLatencyNormal = 75 * time.Millisecond
-	defaultVideoLatencyHigh   = 100 * time.Millisecond
-	defaultAudioLatencyLow    = 50 * time.Millisecond
-	defaultAudioLatencyNormal = 85 * time.Millisecond
-	defaultAudioLatencyHigh   = 170 * time.Millisecond
+	reportWindow     = 60 // seconds of reports to look at
+	reportMinimum    = 5
+	maxReport        = 1 << 20
+	reportHeaderSize = 32
 )
 
-// Each row is one of Apple's independent screen-audio latency profiles. The
-// first value is the profile's safest (largest) latency; receiver performance
-// reports may move an automatic session through the smaller values in that row.
-// The 50, 85, and 170 ms values are profile variants, not one promotion ladder.
-var dynamicScreenAudioLatencyProfiles = [...][5]time.Duration{
-	{50 * time.Millisecond, 46 * time.Millisecond, 40 * time.Millisecond, 36 * time.Millisecond, 30 * time.Millisecond},
-	{85 * time.Millisecond, 81 * time.Millisecond, 75 * time.Millisecond, 71 * time.Millisecond, 65 * time.Millisecond},
-	{170 * time.Millisecond, 166 * time.Millisecond, 160 * time.Millisecond, 156 * time.Millisecond, 150 * time.Millisecond},
+// soundReport is how one stretch of sound went on the TV.
+type soundReport struct {
+	seconds  uint64
+	deadline int64 // smallest time to spare, in ms
+	glitches float64
 }
 
-type screenLatencyTargets struct {
-	video time.Duration
-	audio time.Duration
+// latency is how long the TV holds sound before playing it.
+type latency struct {
+	mu       sync.Mutex
+	base     time.Duration
+	step     int
+	adaptive bool
+	reports  []soundReport
+	changed  chan struct{}
 }
 
-type localNetworkInterface struct {
-	name  string
-	addrs []net.Addr
+func newLatency(base time.Duration, adaptive bool) latency {
+	return latency{base: base, adaptive: adaptive, changed: make(chan struct{}, 1)}
 }
 
-const networkInterfaceClassPath = "/sys/class/net"
+func leadSamples(d time.Duration) uint32 { return uint32(int64(d) * sampleRate / int64(time.Second)) }
 
-// connectionLatencyHintForConnection mirrors the sender's use of the control
-// connection interface latency hint. A wireless route uses the high-latency
-// screen profile, which leaves enough receiver headroom for normal Wi-Fi jitter.
-// Unknown and non-wireless interfaces retain the ordinary profile.
-func connectionLatencyHintForConnection(conn net.Conn) (connectionLatencyHint, string) {
-	if conn == nil {
-		return connectionLatencyNormal, ""
-	}
-	localAddr, ok := conn.LocalAddr().(*net.TCPAddr)
-	if !ok || localAddr.IP == nil || localAddr.IP.IsUnspecified() {
-		return connectionLatencyNormal, ""
-	}
-
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return connectionLatencyNormal, ""
-	}
-	snapshots := make([]localNetworkInterface, 0, len(interfaces))
-	for _, iface := range interfaces {
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		snapshots = append(snapshots, localNetworkInterface{name: iface.Name, addrs: addrs})
-	}
-	return connectionLatencyHintForLocalIP(localAddr.IP, snapshots, networkInterfaceClassPath)
+func (l *latency) lead() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.base - leadSteps[l.step]
 }
 
-func connectionLatencyHintForLocalIP(localIP net.IP, interfaces []localNetworkInterface, classPath string) (connectionLatencyHint, string) {
-	if localIP == nil {
-		return connectionLatencyNormal, ""
-	}
-	for _, iface := range interfaces {
-		for _, addr := range iface.addrs {
-			if !networkAddressIP(addr).Equal(localIP) {
-				continue
-			}
-			if networkInterfaceIsWireless(iface.name, classPath) {
-				return connectionLatencyHigh, iface.name
-			}
-			return connectionLatencyNormal, iface.name
-		}
-	}
-	return connectionLatencyNormal, ""
-}
+func (l *latency) samples() uint32 { return leadSamples(l.lead()) }
 
-func networkAddressIP(addr net.Addr) net.IP {
-	switch value := addr.(type) {
-	case *net.IPNet:
-		return value.IP
-	case *net.IPAddr:
-		return value.IP
-	default:
-		return nil
-	}
-}
-
-func networkInterfaceIsWireless(name, classPath string) bool {
-	for _, marker := range []string{"wireless", "phy80211"} {
-		if _, err := os.Stat(filepath.Join(classPath, name, marker)); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func connectionLatencyHintName(hint connectionLatencyHint) string {
-	switch hint {
-	case connectionLatencyLow:
-		return "low"
-	case connectionLatencyHigh:
-		return "high"
-	default:
-		return "normal"
-	}
-}
-
-// withMinimumVideoLead gives a locally measured capture pipeline enough room
-// while preserving the relative audio/video policy for the connection hint.
-// This is sender scheduling compensation, not a receiver or codec-specific
-// clock offset.
-func (targets screenLatencyTargets) withMinimumVideoLead(minimum time.Duration) screenLatencyTargets {
-	if minimum <= targets.video {
-		return targets
-	}
-	delta := minimum - targets.video
-	targets.video += delta
-	targets.audio += delta
-	return targets
-}
-
-var targetLatencyNS atomic.Int64
-
-// SetTargetLatency sets the application's explicit joint playout lead. Screen
-// and audio overrides are independent, but doubletake historically exposed one
-// flag for both; applying the same explicit value preserves that contract. A
-// non-positive value restores the automatic policy.
-func SetTargetLatency(d time.Duration) {
-	if d <= 0 {
-		targetLatencyNS.Store(0)
+func (l *latency) set(step int) {
+	if step == l.step {
 		return
 	}
-	if d < 5*time.Millisecond {
-		d = 5 * time.Millisecond
-	}
-	if d > 2*time.Second {
-		d = 2 * time.Second
-	}
-	targetLatencyNS.Store(int64(d))
-}
-
-// TargetLatency returns the video lead for an ordinary connection. It remains
-// the compatibility accessor for callers that only need the video timestamp
-// bias; new session setup should use screenLatenciesForHint.
-func TargetLatency() time.Duration {
-	return screenLatenciesForHint(connectionLatencyNormal).video
-}
-
-// HasExplicitTargetLatency reports whether SetTargetLatency currently replaces
-// automatic capture calibration with one joint audio/video lead.
-func HasExplicitTargetLatency() bool {
-	return targetLatencyIsExplicit()
-}
-
-func targetLatencyIsExplicit() bool {
-	return targetLatencyNS.Load() > 0
-}
-
-func screenLatenciesForHint(hint connectionLatencyHint) screenLatencyTargets {
-	var targets screenLatencyTargets
-	switch hint {
-	case connectionLatencyLow:
-		targets = screenLatencyTargets{video: defaultVideoLatencyLow, audio: defaultAudioLatencyLow}
-	case connectionLatencyHigh:
-		targets = screenLatencyTargets{video: defaultVideoLatencyHigh, audio: defaultAudioLatencyHigh}
+	l.step, l.reports = step, nil
+	select {
+	case l.changed <- struct{}{}:
 	default:
-		targets = screenLatencyTargets{video: defaultVideoLatencyNormal, audio: defaultAudioLatencyNormal}
 	}
-
-	if override := time.Duration(targetLatencyNS.Load()); override > 0 {
-		targets.video = override
-		targets.audio = override
-	}
-	return targets
 }
 
-func targetLatencySamples44k1() uint32 {
-	return samplesFor44k1(screenLatenciesForHint(connectionLatencyNormal).audio)
+// restore goes back to the safest lead, because sound was sent late.
+func (l *latency) restore() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.set(0)
 }
 
-func samplesFor44k1(d time.Duration) uint32 {
-	// Convert millisecond latency to the integral SETUP and RTP-timebase value by
-	// truncation: 85 ms is 3748.5 samples and is advertised as 3748, not rounded
-	// to 3749.
-	samples := int64(d/time.Second)*44100 + int64(d%time.Second)*44100/int64(time.Second)
-	if samples < 1 {
-		samples = 1
+func (l *latency) report(r soundReport) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.adaptive {
+		return
 	}
-	if samples > math.MaxUint32 {
-		samples = math.MaxUint32
-	}
-	return uint32(samples)
-}
-
-func dynamicAudioLatencyTiers(initialSamples uint32) ([]uint32, bool) {
-	for _, profile := range dynamicScreenAudioLatencyProfiles {
-		if samplesFor44k1(profile[0]) != initialSamples {
-			continue
+	l.reports = append([]soundReport{r}, l.reports...)
+	var seconds uint64
+	var glitches float64
+	var spare, spares int64
+	for i, r := range l.reports {
+		if seconds >= reportWindow {
+			l.reports = l.reports[:i]
+			break
 		}
-		tiers := make([]uint32, len(profile))
-		for index, latency := range profile {
-			tiers[index] = samplesFor44k1(latency)
+		seconds += r.seconds
+		glitches += r.glitches
+		if r.deadline >= 0 {
+			spare += r.deadline
+			spares++
 		}
-		return tiers, true
 	}
-	return nil, false
+	if seconds > reportWindow {
+		glitches *= reportWindow / float64(seconds)
+	}
+	if spares > 0 {
+		spare /= spares
+	}
+	switch {
+	case l.step > 0 && glitches > 1:
+		l.set(0)
+	case l.step > 0 && glitches > 0.2:
+		l.set(l.step - 1)
+	case glitches <= 0 && seconds >= reportWindow && l.step+1 < len(leadSteps) &&
+		(leadSteps[l.step+1]-leadSteps[l.step]).Milliseconds() < spare:
+		l.set(l.step + 1)
+	}
 }
 
-// SharedPlayoutLatency provides a common budget for all daemon destinations.
-// A quarter second absorbs the existing bounded capture/fan-out stall window;
-// the explicit joint latency option remains authoritative.
-func SharedPlayoutLatency() time.Duration {
-	if explicit := time.Duration(targetLatencyNS.Load()); explicit > 0 {
-		return explicit
-	}
-	return audioCaptureStallBuffer
+// histogram counts sound glitches by how long they were, in ms.
+type histogram struct {
+	BucketCount                                                 plistFloat
+	MinValue, MaxValue, RealMinValue, RealMaxValue, BucketWidth plistFloat
+	Samples                                                     []plistFloat
+	BucketRanges                                                []plistFloat
 }
 
-// sharedQueueBudget lets a receiver absorb a sender stall within its existing
-// playout lead, without adding latency or allowing an unbounded backlog.
-func sharedQueueBudget(minimum, lead time.Duration) time.Duration {
-	budget := max(minimum, lead)
-	if budget > 2*time.Second {
-		return 2 * time.Second
+// within counts the glitches in buckets that lie between from and to.
+func (h *histogram) within(from, to float64) (count float64) {
+	lower := math.Min(float64(h.MinValue), float64(h.RealMinValue))
+	for i, n := range h.Samples {
+		upper := math.Max(float64(h.MaxValue), float64(h.RealMaxValue))
+		if i+1 < len(h.Samples) {
+			upper = float64(h.MinValue) + float64(i+1)*float64(h.BucketWidth)
+			if len(h.BucketRanges) == len(h.Samples) {
+				upper = float64(h.BucketRanges[i+1])
+			}
+		}
+		if from <= lower && upper <= to {
+			count += float64(n)
+		}
+		lower = upper
 	}
-	return budget
+	return count
+}
+
+// parseReport reads a report. ok is false for kinds that don't matter here.
+func parseReport(data []byte) (r soundReport, ok bool, err error) {
+	var v struct {
+		ProtocolVersion, SessionDurationSec, RenderDeadlineMinMs plistFloat
+		LiveAdaptiveGlitchHistogram                              *histogram
+	}
+	if _, err := plist.Unmarshal(data, &v); err != nil {
+		return r, false, err
+	}
+	seconds, deadline, h := float64(v.SessionDurationSec), float64(v.RenderDeadlineMinMs), v.LiveAdaptiveGlitchHistogram
+	if v.ProtocolVersion != 1 || seconds < 0 || seconds > math.MaxUint32 {
+		return r, false, fmt.Errorf("unknown sound report")
+	}
+	if seconds < reportMinimum || h == nil {
+		return r, false, nil
+	}
+	if math.Abs(deadline) > math.MaxInt32 || len(h.Samples) == 0 || len(h.Samples) != int(h.BucketCount) {
+		return r, false, fmt.Errorf("bad sound report")
+	}
+	for _, n := range h.Samples {
+		if n < 0 || n > math.MaxUint32 {
+			return r, false, fmt.Errorf("bad sound report")
+		}
+	}
+	return soundReport{
+		seconds: uint64(seconds), deadline: int64(deadline),
+		glitches: 0.05*h.within(math.MinInt32, 10) + 0.2*h.within(10, 25) + h.within(25, math.MaxInt32),
+	}, true, nil
+}
+
+// readReports follows the TV's sound reports until the connection ends.
+func (l *latency) readReports(ctx context.Context, conn *sealedConn) error {
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	defer conn.Close()
+	for {
+		var head [reportHeaderSize]byte
+		if _, err := io.ReadFull(conn, head[:]); err != nil {
+			return err
+		}
+		size := int(binary.BigEndian.Uint32(head[:]))
+		if size < reportHeaderSize || size > maxReport {
+			return fmt.Errorf("sound report of %d bytes", size)
+		}
+		body := make([]byte, size-reportHeaderSize)
+		if _, err := io.ReadFull(conn, body); err != nil {
+			return err
+		}
+		status := uint32(0)
+		if string(head[16:20]) == "raup" {
+			r, ok, err := parseReport(body)
+			if err != nil {
+				status = 1
+			} else if ok {
+				l.report(r)
+			}
+		}
+		if string(head[4:8]) == "sync" { // this kind wants an answer
+			binary.BigEndian.PutUint32(head[:], reportHeaderSize)
+			copy(head[4:], "rply")
+			binary.BigEndian.PutUint32(head[28:], status)
+			if _, err := conn.Write(head[:]); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// dialReports opens the connection for sound reports. seed picks its keys.
+func (c *AirPlayClient) dialReports(port int, seed uint64) (*sealedConn, error) {
+	conn, err := net.DialTimeout("tcp", c.peerPort(port), 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return newSealedConn(conn, c.PairKeys.SharedSecret, fmt.Sprintf("DataStream-Salt%d", seed),
+		"DataStream-Input-Encryption-Key", "DataStream-Output-Encryption-Key"), nil
 }

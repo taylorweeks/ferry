@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	core "ferry/airplay/internal/airplay"
 )
@@ -30,9 +29,7 @@ type TV struct {
 // reported again if its details change.
 func Browse(ctx context.Context, found func(TV)) error {
 	return core.BrowseAirPlayDevices(ctx, func(d core.AirPlayDevice) {
-		if d.IP != "" && !d.UsesAudioOnly() {
-			found(TV{ID: d.DeviceID, Name: d.Name, Model: d.Model, IP: d.IP, Port: d.Port})
-		}
+		found(TV{ID: d.DeviceID, Name: d.Name, Model: d.Model, IP: d.IP, Port: d.Port})
 	})
 }
 
@@ -42,17 +39,20 @@ type Options struct {
 	Sound  bool   `json:"sound"`
 	Smooth bool   `json:"smooth"` // 60 pictures a second instead of 30
 	Again  bool   `json:"again"`  // pair again, because the TV was reset
-	Debug  bool   `json:"debug"`
 }
 
-// Reasons a connection can fail, for choosing what to tell the person.
-var (
-	ErrUnreachable = errors.New("unreachable")
-	ErrCode        = errors.New("code rejected")
-	ErrIdentity    = errors.New("not the paired TV")
-	ErrSetup       = errors.New("setup failed")
-	ErrCapture     = errors.New("capture failed")
-	ErrLost        = errors.New("connection lost")
+// Reason is why a connection failed, for choosing what to tell the person.
+type Reason string
+
+func (r Reason) Error() string { return string(r) }
+
+const (
+	ErrUnreachable Reason = "unreachable"
+	ErrCode        Reason = "code"
+	ErrIdentity    Reason = "identity" // not the paired TV
+	ErrSetup       Reason = "setup"
+	ErrCapture     Reason = "capture"
+	ErrLost        Reason = "lost"
 )
 
 // Ask gets a code from the person. kind is "pin" for a number the TV is
@@ -68,9 +68,7 @@ type sender struct {
 	secret string
 }
 
-func fail(kind error, format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{kind}, args...)...)
-}
+func fail(why Reason, err error) error { return fmt.Errorf("%w: %w", why, err) }
 
 func (s *sender) connect(ctx context.Context) error {
 	if s.client != nil {
@@ -79,15 +77,15 @@ func (s *sender) connect(ctx context.Context) error {
 	s.client = core.NewAirPlayClient(s.opt.TV.IP, s.opt.TV.Port)
 	s.client.SetPassword(s.secret)
 	if err := s.client.Connect(ctx); err != nil {
-		return fail(ErrUnreachable, "%w", err)
+		return fail(ErrUnreachable, err)
 	}
 	info, err := s.client.GetInfo()
 	if err != nil {
-		return fail(ErrUnreachable, "%w", err)
+		return fail(ErrUnreachable, err)
 	}
 	// Pairings are saved under this ID, so it can't change between connections.
 	if s.info != nil && !strings.EqualFold(s.info.DeviceID, info.DeviceID) {
-		return fail(ErrIdentity, "the TV changed its ID from %q to %q", s.info.DeviceID, info.DeviceID)
+		return fail(ErrIdentity, fmt.Errorf("the TV changed its ID from %q to %q", s.info.DeviceID, info.DeviceID))
 	}
 	s.info = info
 	return nil
@@ -114,13 +112,7 @@ func (s *sender) pin() (string, error) {
 }
 
 func (s *sender) save() {
-	// Only a pairing that proved who the TV is can be checked next time.
-	who := s.client.ReceiverIdentity()
-	if s.client.PairKeys == nil || who == nil {
-		return
-	}
-	k := s.client.PairKeys
-	if err := s.store.SavePairing(s.info.DeviceID, s.client.PairingID, k.Ed25519Public, k.Ed25519Private, s.client.PairingProtocol(), who); err != nil {
+	if err := s.store.SavePairing(s.client); err != nil {
 		log.Print("save pairing: ", err)
 	}
 }
@@ -141,7 +133,7 @@ func (s *sender) pairWithCode(ctx context.Context) error {
 		return err
 	}
 	if err := s.client.PairWithCode(ctx, code); err != nil {
-		return fail(ErrCode, "%w", err)
+		return fail(ErrCode, err)
 	}
 	s.save()
 	return nil
@@ -151,12 +143,12 @@ func (s *sender) pairNew(ctx context.Context) error {
 	if s.info.RequiredPairingCredential() != core.PairingCredentialNone {
 		return s.pairWithCode(ctx)
 	}
-	err := s.client.Pair(ctx, "")
+	err := s.client.Pair(ctx)
 	if err == nil {
 		return nil
 	}
 	if s.info.RequiresPassword() || ctx.Err() != nil {
-		return fail(ErrSetup, "pairing: %w", err)
+		return fail(ErrSetup, fmt.Errorf("pairing: %w", err))
 	}
 	log.Print("pairing without a code failed, asking for one: ", err)
 	if err := s.connect(ctx); err != nil {
@@ -168,7 +160,7 @@ func (s *sender) pairNew(ctx context.Context) error {
 func (s *sender) pair(ctx context.Context) error {
 	saved, err := s.store.LookupReceiver(s.opt.TV.ID, s.info.DeviceID)
 	if err != nil {
-		return fail(ErrIdentity, "%w", err)
+		return fail(ErrIdentity, err)
 	}
 	if !saved.HasPairingCredentials() {
 		return s.pairNew(ctx)
@@ -190,7 +182,7 @@ func (s *sender) pair(ctx context.Context) error {
 		return nil
 	}
 	if step == core.SavedPairingRefuse {
-		return fail(ErrIdentity, "%w", verifyErr)
+		return fail(ErrIdentity, verifyErr)
 	}
 	if verifyErr != nil {
 		log.Print("saved pairing no longer works: ", verifyErr)
@@ -210,10 +202,9 @@ func (s *sender) pair(ctx context.Context) error {
 func Send(ctx context.Context, opt Options, ask Ask, connected func(name string), started func(sound bool)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	core.SetDebugMode(opt.Debug)
 	store, err := core.NewCredentialStore(opt.Creds)
 	if err != nil {
-		return fail(ErrSetup, "read saved pairings: %w", err)
+		return fail(ErrSetup, fmt.Errorf("read saved pairings: %w", err))
 	}
 	s := &sender{opt: opt, ask: ask, store: store}
 	defer func() {
@@ -236,7 +227,7 @@ func Send(ctx context.Context, opt Options, ask Ask, connected func(name string)
 	}
 	if s.client.FpEkey == nil {
 		if err := s.client.FairPlaySetup(ctx); err != nil && !errors.Is(err, core.ErrFairPlayUnsupported) {
-			return fail(ErrSetup, "handshake: %w", err)
+			return fail(ErrSetup, fmt.Errorf("handshake: %w", err))
 		}
 	}
 	return s.stream(ctx, cancel, started)
@@ -247,37 +238,22 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 	if s.opt.Smooth {
 		fps = 60
 	}
-	// 1080p keeps the built-in encoder comfortable on ordinary PCs.
-	prep, err := core.PrepareCapture(ctx, core.CaptureConfig{FPS: fps, HWAccel: "auto", VideoCodec: core.VideoCodecH264, ShowCursor: true})
-	if err != nil {
-		return fail(ErrCapture, "%w", err)
-	}
-	defer prep.Close()
-	cfg := core.StreamConfig{FPS: fps, TargetWidth: 1920, TargetHeight: 1080, VideoCodec: core.VideoCodecH264, NoAudio: !s.opt.Sound}
-
-	var capture *core.ScreenCapture
-	var broadcast *core.BroadcastCapture
-	done := make(chan error, 1)
+	var video *core.Video
 	defer func() {
-		if capture != nil {
-			capture.Stop()
-			<-done
+		if video != nil {
+			video.Stop()
 		}
 	}()
-	start := func(w, h int, codec core.VideoCodec) (core.VideoPreparationResult, error) {
-		if capture != nil { // setup was retried
-			return core.VideoPreparationResult{}, nil
-		}
-		c, err := prep.StartWithCodec(w, h, codec)
-		if err != nil {
-			return core.VideoPreparationResult{}, fail(ErrCapture, "%w", err)
-		}
-		capture, broadcast = c, core.NewBroadcastCaptureWithFrameRate(c, fps)
-		go func() { done <- broadcast.Run() }()
-		return core.VideoPreparationResult{}, nil
-	}
 	setup := func() (*core.MirrorSession, error) {
-		return s.client.SetupMirrorWithCalibratedVideoPreparation(ctx, cfg, start)
+		return s.client.SetupMirror(ctx, s.opt.Sound, func(w, h int) (err error) {
+			if video != nil { // setup was retried
+				return nil
+			}
+			if video, err = core.StartVideo(ctx, w, h, fps); err != nil {
+				return fail(ErrCapture, err)
+			}
+			return nil
+		})
 	}
 	session, err := setup()
 	if errors.Is(err, core.ErrCredentialsRequired) {
@@ -288,51 +264,34 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 		}
 		session, err = setup()
 	}
-	if errors.Is(err, core.ErrAACELDUnavailable) && !cfg.NoAudio {
-		log.Print("this TV only takes a sound format Ferry doesn't have; sending the picture alone")
-		cfg.NoAudio = true
-		session, err = setup()
-	}
 	if err != nil {
 		if errors.Is(err, ErrCapture) {
 			return err
 		}
-		return fail(ErrSetup, "%w", err)
-	}
-	if capture == nil {
-		_ = session.Close()
-		return fail(ErrSetup, "the TV never asked for a picture")
+		return fail(ErrSetup, err)
 	}
 	defer session.Close()
 
 	sound := false
-	if !cfg.NoAudio && session.HasAudio() {
-		audio, err := core.StartAudioCaptureWithSource(ctx, false, session.AudioCodec(), core.DefaultAudioSource)
-		if err != nil {
+	if session.HasAudio() {
+		if audio, err := core.StartAudio(ctx); err != nil {
 			log.Print("sound: ", err)
 		} else {
 			sound = true
 			ended := make(chan struct{})
 			go func() {
 				defer close(ended)
-				if err := session.StreamAudio(ctx, audio, session.AudioStream()); err != nil && ctx.Err() == nil {
+				if err := session.StreamAudio(ctx, audio); err != nil && ctx.Err() == nil {
 					log.Print("sound stopped: ", err)
 				}
 			}()
 			defer func() { cancel(); audio.Stop(); <-ended }()
 		}
 	}
-	sink, err := broadcast.AddBackpressuredSink()
-	if err != nil {
-		return fail(ErrCapture, "%w", err)
-	}
-	defer sink.Close()
-	stop := context.AfterFunc(ctx, func() { capture.Stop(); session.Close() })
-	defer stop()
 	started(sound)
-	err = session.StreamFrames(ctx, sink.AsCapture(), 0*time.Second)
+	err = session.StreamVideo(ctx, video)
 	if ctx.Err() != nil {
 		return nil
 	}
-	return fail(ErrLost, "%w", errors.Join(err, errors.New("the picture stopped")))
+	return fail(ErrLost, err)
 }

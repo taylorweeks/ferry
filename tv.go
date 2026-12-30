@@ -11,48 +11,43 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"ferry/airplay"
 )
 
 // Showing the screen on a TV runs in a second copy of Ferry.exe, so trouble
 // there can't take down file sending. The two talk in lines of JSON.
 
-type TV struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Model string `json:"model"`
-	IP    string `json:"ip"`
-	Port  int    `json:"port"`
-}
+// Tests replace these.
+var (
+	browseTVs = airplay.Browse
+	sendToTV  = airplay.Send
+)
 
-type tvOptions struct {
-	TV     TV     `json:"tv"`
-	Creds  string `json:"creds"`
-	Sound  bool   `json:"sound"`
-	Smooth bool   `json:"smooth"`
-	Again  bool   `json:"again"`
-}
+func tvFile() string { return filepath.Join(dataDir(), "tvs.json") }
 
 type tvEvent struct {
-	Event string `json:"event"` // name, pin, password, on, error
-	Name  string `json:"name,omitempty"`
-	Sound bool   `json:"sound,omitempty"`
-	Kind  string `json:"kind,omitempty"`
+	Event string         `json:"event"` // name, pin, password, on, error
+	Name  string         `json:"name,omitempty"`
+	Sound bool           `json:"sound,omitempty"`
+	Why   airplay.Reason `json:"why,omitempty"`
 }
 
 // tvStatus is what the window shows.
 type tvStatus struct {
-	Status  string `json:"status"` // "", connecting, pin, password, on, error
-	TV      TV     `json:"tv"`
-	Sound   bool   `json:"sound"`
-	Error   string `json:"error,omitempty"`
-	Again   bool   `json:"again,omitempty"`   // offer to pair again
-	Dropped bool   `json:"dropped,omitempty"` // it was working before
+	Status  string     `json:"status"` // "", connecting, pin, password, on, error
+	TV      airplay.TV `json:"tv"`
+	Sound   bool       `json:"sound"`
+	Error   string     `json:"error,omitempty"`
+	Again   bool       `json:"again,omitempty"`   // offer to pair again
+	Dropped bool       `json:"dropped,omitempty"` // it was working before
 }
 
 type tvControl struct {
-	list     []TV
+	list     []airplay.TV
 	scanning bool
 	stopScan *time.Timer
 	now      tvStatus
@@ -62,13 +57,13 @@ type tvControl struct {
 	proc     *os.Process
 }
 
-var tvErrors = map[string]string{
-	"unreachable": "Ferry can't reach that TV. Check that it's on, awake, and on the same Wi-Fi as this PC.",
-	"code":        "That code didn't work. Try again to get a new one.",
-	"identity":    "This doesn't look like the TV you paired with before. If you reset or replaced it, pair again.",
-	"setup":       `The TV turned down the connection. On the TV, open Settings, then "AirPlay and HomeKit", and check that AirPlay is on.`,
-	"capture":     `Windows couldn't record the screen. If this is an "N" edition of Windows, add the Media Feature Pack in Windows Settings.`,
-	"lost":        "The connection to the TV dropped.",
+var tvErrors = map[airplay.Reason]string{
+	airplay.ErrUnreachable: "Ferry can't reach that TV. Check that it's on, awake, and on the same Wi-Fi as this PC.",
+	airplay.ErrCode:        "That code didn't work. Try again to get a new one.",
+	airplay.ErrIdentity:    "This doesn't look like the TV you paired with before. If you reset or replaced it, pair again.",
+	airplay.ErrSetup:       `The TV turned down the connection. On the TV, open Settings, then "AirPlay and HomeKit", and check that AirPlay is on.`,
+	airplay.ErrCapture:     `Windows couldn't record the screen. If this is an "N" edition of Windows, add the Media Feature Pack in Windows Settings.`,
+	airplay.ErrLost:        "The connection to the TV dropped.",
 }
 
 const tvCrash = `Showing the screen stopped unexpectedly. Details are in airplay.log, in %APPDATA%\Ferry.`
@@ -99,19 +94,18 @@ func (a *App) scanTVs() {
 	}()
 }
 
-func (a *App) foundTV(t TV) {
+func (a *App) foundTV(t airplay.TV) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for i, x := range a.tv.list {
-		if x.ID == t.ID {
-			if x != t {
-				a.tv.list[i] = t
-				a.changedLocked()
-			}
-			return
-		}
+	i := slices.IndexFunc(a.tv.list, func(x airplay.TV) bool { return x.ID == t.ID })
+	switch {
+	case i < 0:
+		a.tv.list = append(a.tv.list, t)
+	case a.tv.list[i] == t:
+		return
+	default:
+		a.tv.list[i] = t
 	}
-	a.tv.list = append(a.tv.list, t)
 	a.changedLocked()
 }
 
@@ -122,18 +116,18 @@ func (a *App) startTV(id, address string, again bool) error {
 	a.stopTV()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var t TV
-	for _, x := range append([]TV{a.tv.now.TV}, a.tv.list...) {
+	var t airplay.TV
+	for _, x := range append([]airplay.TV{a.tv.now.TV}, a.tv.list...) {
 		if id != "" && x.ID == id {
 			t = x
 		}
 	}
 	if address != "" {
 		ip, err := netip.ParseAddr(strings.TrimSpace(address))
-		if err != nil || !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+		if err != nil || !isLocal(ip) {
 			return errors.New("Enter the TV's address on your network, like 192.168.1.50.")
 		}
-		t = TV{Name: "TV at " + ip.String(), IP: ip.String(), Port: 7000}
+		t = airplay.TV{Name: "TV at " + ip.String(), IP: ip.String(), Port: 7000}
 	}
 	if t.IP == "" {
 		return errors.New("That TV isn't there any more. Look for it again.")
@@ -165,7 +159,7 @@ func (a *App) startTV(id, address string, again bool) error {
 	run, done := a.tv.run, make(chan struct{})
 	a.tv.in, a.tv.done, a.tv.proc, a.tv.now = in, done, cmd.Process, tvStatus{Status: "connecting", TV: t}
 	a.changedLocked()
-	b, _ := json.Marshal(tvOptions{TV: t, Creds: filepath.Join(dataDir(), "tvs.json"), Sound: c.TVSound, Smooth: c.TVSmooth, Again: again})
+	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Again: again})
 	go func() {
 		defer close(done)
 		in.Write(append(b, '\n'))
@@ -200,7 +194,7 @@ func (a *App) tvEvent(run int, e tvEvent) {
 	case "on":
 		n.Status, n.Sound = "on", e.Sound
 	case "error":
-		n.Status, n.Error, n.Again, n.Dropped = "error", tvErrors[e.Kind], e.Kind == "identity", e.Kind == "lost"
+		n.Status, n.Error, n.Again, n.Dropped = "error", tvErrors[e.Why], e.Why == airplay.ErrIdentity, e.Why == airplay.ErrLost
 	case "ended":
 		if n.Status == "error" {
 			return
@@ -258,12 +252,13 @@ func (a *App) tvBusy() bool {
 
 // tvMain is the second copy of Ferry. It ends when its input closes, which
 // also happens if the main copy goes away.
-func tvMain(send func(context.Context, tvOptions, func(kind string) (string, error), func(name string), func(sound bool)) (kind string, err error)) {
+func tvMain() {
 	log.SetOutput(os.Stderr)
 	out := json.NewEncoder(os.Stdout)
+	tell := func(e tvEvent) { _ = out.Encode(e) }
 	in := bufio.NewReader(os.Stdin)
 	line, err := in.ReadBytes('\n')
-	var opt tvOptions
+	var opt airplay.Options
 	if err != nil || json.Unmarshal(line, &opt) != nil {
 		os.Exit(2)
 	}
@@ -283,17 +278,23 @@ func tvMain(send func(context.Context, tvOptions, func(kind string) (string, err
 			}
 		}
 	}()
-	kind, err := send(ctx, opt, func(kind string) (string, error) {
-		out.Encode(tvEvent{Event: kind})
+	ask := func(kind string) (string, error) {
+		tell(tvEvent{Event: kind})
 		select {
 		case s := <-answers:
 			return s, nil
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
-	}, func(name string) { out.Encode(tvEvent{Event: "name", Name: name}) }, func(sound bool) { out.Encode(tvEvent{Event: "on", Sound: sound}) })
+	}
+	err = sendToTV(ctx, opt, ask, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
+		keepAwake()
+		tell(tvEvent{Event: "on", Sound: sound})
+	})
 	if err != nil && ctx.Err() == nil {
 		log.Print(err)
-		out.Encode(tvEvent{Event: "error", Kind: kind})
+		why := airplay.ErrSetup
+		errors.As(err, &why)
+		tell(tvEvent{Event: "error", Why: why})
 	}
 }

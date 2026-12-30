@@ -39,7 +39,7 @@ If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 
 ## Build it yourself
 
-You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test .` on Mac or Linux.
+You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux.
 
 ## Credits
 

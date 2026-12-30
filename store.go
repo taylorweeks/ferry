@@ -21,10 +21,15 @@ import (
 )
 
 type Config struct {
-	Token     string `json:"token"` // pairing code for the phone
-	PCKey     string `json:"pcKey"` // key for this PC's own window
+	Token  string `json:"token"` // pairing code for the phone
+	PCKey  string `json:"pcKey"` // key for this PC's own window
+	Addr   string `json:"addr"`
+	Paired bool   `json:"paired"`
+	Settings
+}
+
+type Settings struct {
 	Folder    string `json:"folder"`
-	Addr      string `json:"addr"`
 	JPG       bool   `json:"jpg"`
 	Clip      bool   `json:"clip"`
 	Notify    bool   `json:"notify"`
@@ -33,7 +38,14 @@ type Config struct {
 	StartMenu bool   `json:"startMenu"`
 	TVSound   bool   `json:"tvSound"`
 	TVSmooth  bool   `json:"tvSmooth"`
-	Paired    bool   `json:"paired"`
+}
+
+// toggle finds the switch that the window calls name.
+func (s *Settings) toggle(name string) *bool {
+	return map[string]*bool{
+		"jpg": &s.JPG, "clip": &s.Clip, "notify": &s.Notify, "rightMenu": &s.RightMenu, "startup": &s.Startup,
+		"startMenu": &s.StartMenu, "tvSound": &s.TVSound, "tvSmooth": &s.TVSmooth,
+	}[name]
 }
 
 func dataDir() string {
@@ -46,7 +58,7 @@ func dataDir() string {
 
 func loadConfig() (Config, error) {
 	home, _ := os.UserHomeDir()
-	c := Config{JPG: true, Clip: true, Notify: true, TVSound: true, Folder: filepath.Join(home, "Downloads", "Ferry")}
+	c := Config{Settings: Settings{JPG: true, Clip: true, Notify: true, TVSound: true, Folder: filepath.Join(home, "Downloads", "Ferry")}}
 	b, err := os.ReadFile(filepath.Join(dataDir(), "config.json"))
 	if err == nil {
 		if e := json.Unmarshal(b, &c); e != nil {
@@ -82,8 +94,17 @@ type Item struct {
 	Heic  bool      `json:"heic,omitempty"` // incoming: waiting to become a JPG
 	At    time.Time `json:"at"`
 	path  string
-	temp  bool
+	in    bool // from the phone
+	temp  bool // Ferry's own copy
 	gone  bool // cleared on the phone
+}
+
+func textItem(s string) *Item {
+	return &Item{ID: newKey(), Kind: "text", Text: s, At: time.Now()}
+}
+
+func fileItem(p string, size int64) *Item {
+	return &Item{ID: newKey(), Name: filepath.Base(p), Kind: kindOf(p), Size: size, At: time.Now(), path: p}
 }
 
 type App struct {
@@ -178,8 +199,9 @@ func recent(c Config) []*Item {
 			strings.HasSuffix(e.Name(), ".part") {
 			continue
 		}
-		items = append(items, &Item{ID: newKey(), Name: e.Name(), Kind: kindOf(e.Name()), Size: st.Size(), At: st.ModTime(),
-			path: filepath.Join(c.Folder, e.Name()), Heic: c.JPG && isHeic(e.Name())})
+		it := fileItem(filepath.Join(c.Folder, e.Name()), st.Size())
+		it.in, it.At, it.Heic = true, st.ModTime(), c.JPG && isHeic(e.Name())
+		items = append(items, it)
 	}
 	slices.SortFunc(items, func(x, y *Item) int { return y.At.Compare(x.At) })
 	return items[:min(len(items), 24)]
@@ -319,18 +341,13 @@ func (a *App) place(tmp, dir, name string) (string, error) {
 	return "", errors.New("too many files share that name")
 }
 
-// receive stores one upload. want is the announced size, or -1.
-func (a *App) receive(name string, r io.Reader, want int64) (*Item, error) {
-	name = safeName(name)
-	c := a.config()
-	if err := os.MkdirAll(c.Folder, 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.CreateTemp(c.Folder, "incoming-*.part")
+// store writes r to a new file in dir. want is the announced size, or -1.
+func store(dir string, r io.Reader, want int64) (path string, n int64, err error) {
+	f, err := os.CreateTemp(dir, "incoming-*.part")
 	if err != nil {
-		return nil, err
+		return "", 0, err
 	}
-	n, err := copyAll(f, r)
+	n, err = copyAll(f, r)
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -339,24 +356,43 @@ func (a *App) receive(name string, r io.Reader, want int64) (*Item, error) {
 	}
 	if err != nil {
 		os.Remove(f.Name())
-		return nil, err
 	}
-	p, err := a.place(f.Name(), c.Folder, name)
+	return f.Name(), n, err
+}
+
+// save stores a finished file under its own name.
+func (a *App) save(dir, name string, r io.Reader, want int64) (path string, n int64, err error) {
+	tmp, n, err := store(dir, r, want)
 	if err != nil {
-		os.Remove(f.Name())
+		return "", 0, err
+	}
+	if path, err = a.place(tmp, dir, name); err != nil {
+		os.Remove(tmp)
+	}
+	return path, n, err
+}
+
+// receive takes one file from the phone.
+func (a *App) receive(name string, r io.Reader, want int64) (*Item, error) {
+	c := a.config()
+	if err := os.MkdirAll(c.Folder, 0o755); err != nil {
 		return nil, err
 	}
-	it := &Item{ID: newKey(), Name: filepath.Base(p), Kind: kindOf(p), Size: n, At: time.Now(), path: p, Heic: c.JPG && isHeic(p)}
+	p, n, err := a.save(c.Folder, safeName(name), r, want)
+	if err != nil {
+		return nil, err
+	}
+	it := fileItem(p, n)
+	it.Heic = c.JPG && isHeic(p)
 	a.arrived(it)
 	return it, nil
 }
 
 func (a *App) arrived(it *Item) {
 	a.mu.Lock()
-	a.in = append([]*Item{it}, a.in...)
-	if len(a.in) > 200 {
-		a.in = a.in[:200]
-	}
+	it.in = true
+	a.in = slices.Insert(a.in, 0, it)
+	a.in = a.in[:min(len(a.in), 200)]
 	on := a.cfg.Notify
 	a.changedLocked()
 	a.mu.Unlock()
@@ -385,38 +421,36 @@ func (a *App) addPath(p string) error {
 	if !st.Mode().IsRegular() {
 		return errors.New("Ferry sends files, not folders. Right-click the folder, compress it to a ZIP file, then send that.")
 	}
-	a.queue(&Item{ID: newKey(), Name: filepath.Base(p), Kind: kindOf(p), Size: st.Size(), At: time.Now(), path: p})
+	a.queue(fileItem(p, st.Size()))
 	return nil
 }
 
 func (a *App) queue(it *Item) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.out = append([]*Item{it}, a.out...)
+	a.out = slices.Insert(a.out, 0, it)
 	a.changedLocked()
 }
 
 func find(list []*Item, id string) *Item {
-	for _, it := range list {
-		if it.ID == id {
-			return it
-		}
+	if i := slices.IndexFunc(list, func(it *Item) bool { return it.ID == id }); i >= 0 {
+		return list[i]
 	}
 	return nil
 }
 
 // item returns a copy, so it can be read without holding the lock.
-func (a *App) item(out bool, id string) (Item, bool) {
+func (a *App) item(id string) (Item, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l := a.in
-	if out {
-		l = a.out
+	it := find(a.out, id)
+	if it == nil {
+		it = find(a.in, id)
 	}
-	if it := find(l, id); it != nil {
-		return *it, true
+	if it == nil {
+		return Item{}, false
 	}
-	return Item{}, false
+	return *it, true
 }
 
 // copies is a snapshot of a list. a.mu must be held.
@@ -430,19 +464,20 @@ func copies(l []*Item, keep func(*Item) bool) []Item {
 	return c
 }
 
-func (a *App) remove(id string) {
+// remove takes things off the list for the phone.
+func (a *App) remove(which func(*Item) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for i, it := range a.out {
-		if it.ID == id {
-			if it.temp {
-				os.RemoveAll(filepath.Dir(it.path))
-			}
-			a.out = append(a.out[:i:i], a.out[i+1:]...)
-			a.changedLocked()
-			return
+	a.out = slices.DeleteFunc(a.out, func(it *Item) bool {
+		if !which(it) {
+			return false
 		}
-	}
+		if it.temp {
+			os.RemoveAll(filepath.Dir(it.path))
+		}
+		return true
+	})
+	a.changedLocked()
 }
 
 func (a *App) markTaken(id string, gone bool) {
@@ -476,15 +511,13 @@ func addresses() []string {
 	return l
 }
 
+// address picks the one the phone should use.
 func (a *App) address(list []string) string {
-	want := a.config().Addr
-	for _, x := range list {
-		if x == want {
-			return x
-		}
+	if len(list) == 0 {
+		return ""
 	}
-	if len(list) > 0 {
-		return list[0]
+	if want := a.config().Addr; slices.Contains(list, want) {
+		return want
 	}
-	return ""
+	return list[0]
 }

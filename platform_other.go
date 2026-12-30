@@ -47,3 +47,4 @@ func wifiCards() []Card {
 }
 func notify(string, string) {}
 func runTray(*App)          { select {} }
+func keepAwake()            {}

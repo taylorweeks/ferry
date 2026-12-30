@@ -1,5 +1,3 @@
-//go:build cgo && no_gstreamer
-
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>
@@ -29,28 +27,50 @@ static const GUID dt_AVEncCommonRateControlMode = {STATIC_CODECAPI_AVEncCommonRa
 static const GUID dt_AVEncMPVGOPSize = {STATIC_CODECAPI_AVEncMPVGOPSize};
 static const GUID dt_AVEncMPVDefaultBPictureCount = {STATIC_CODECAPI_AVEncMPVDefaultBPictureCount};
 
-typedef struct DTWinVideo {
+typedef struct {
+    HDC dc;
+    HBITMAP bitmap;
+    HGDIOBJ previous;
+    BYTE *pixels;
+} DTSurface;
+
+typedef struct DTVideo {
     IMFTransform *encoder;
     ICodecAPI *controls;
     BOOL mf_started;
-    BOOL test;
-    BOOL cursor;
     int width, height, fps;
-    HDC screen, target;
-    HBITMAP bitmap;
-    HGDIOBJ previous;
-    BYTE *rgb;
-    HDC full_dc; // the whole screen, when it is exactly twice the picture size
-    HBITMAP full_bitmap;
-    HGDIOBJ full_previous;
-    BYTE *full;
+    HDC screen;
+    DTSurface target;
+    DTSurface full; // the whole screen, when it is exactly twice the picture size
     BYTE *encoded;
     size_t capacity;
     BYTE *configuration;
     UINT32 configuration_size;
-} DTWinVideo;
+} DTVideo;
 
-static HRESULT dt_win_set(DTWinVideo *video, const GUID *key, UINT32 value) {
+static BOOL dt_surface_open(DTSurface *surface, HDC screen, int width, int height) {
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    surface->dc = CreateCompatibleDC(screen);
+    if (!surface->dc) return FALSE;
+    surface->bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, (void **)&surface->pixels, NULL, 0);
+    if (!surface->bitmap) return FALSE;
+    surface->previous = SelectObject(surface->dc, surface->bitmap);
+    return TRUE;
+}
+
+static void dt_surface_close(DTSurface *surface) {
+    if (surface->previous) SelectObject(surface->dc, surface->previous);
+    if (surface->bitmap) DeleteObject(surface->bitmap);
+    if (surface->dc) DeleteDC(surface->dc);
+}
+
+static HRESULT dt_video_set(DTVideo *video, const GUID *key, UINT32 value) {
     if (!video->controls) return E_NOINTERFACE;
     VARIANT setting = {0};
     V_VT(&setting) = VT_UI4;
@@ -58,22 +78,18 @@ static HRESULT dt_win_set(DTWinVideo *video, const GUID *key, UINT32 value) {
     return ICodecAPI_SetValue(video->controls, key, &setting);
 }
 
-int32_t dt_win_bitrate(DTWinVideo *video, int bits) {
-    return dt_win_set(video, &dt_AVEncCommonMeanBitRate, (UINT32)bits);
+int32_t dt_video_bitrate(DTVideo *video, int bits) {
+    return dt_video_set(video, &dt_AVEncCommonMeanBitRate, (UINT32)bits);
 }
 
-int32_t dt_win_keyframe(DTWinVideo *video) {
-    return dt_win_set(video, &dt_AVEncVideoForceKeyFrame, 1);
+int32_t dt_video_keyframe(DTVideo *video) {
+    return dt_video_set(video, &dt_AVEncVideoForceKeyFrame, 1);
 }
 
-void dt_win_video_close(DTWinVideo *video) {
+void dt_video_close(DTVideo *video) {
     if (!video) return;
-    if (video->full_previous) SelectObject(video->full_dc, video->full_previous);
-    if (video->full_bitmap) DeleteObject(video->full_bitmap);
-    if (video->full_dc) DeleteDC(video->full_dc);
-    if (video->previous) SelectObject(video->target, video->previous);
-    if (video->bitmap) DeleteObject(video->bitmap);
-    if (video->target) DeleteDC(video->target);
+    dt_surface_close(&video->full);
+    dt_surface_close(&video->target);
     if (video->screen) ReleaseDC(NULL, video->screen);
     if (video->controls) ICodecAPI_Release(video->controls);
     if (video->encoder) {
@@ -87,7 +103,7 @@ void dt_win_video_close(DTWinVideo *video) {
     free(video);
 }
 
-static HRESULT dt_win_media_type(DTWinVideo *video, BOOL output, int bitrate) {
+static HRESULT dt_video_media_type(DTVideo *video, BOOL output, int bitrate) {
     IMFMediaType *type = NULL;
     HRESULT hr = MFCreateMediaType(&type);
     if (FAILED(hr)) return hr;
@@ -108,14 +124,13 @@ static HRESULT dt_win_media_type(DTWinVideo *video, BOOL output, int bitrate) {
     return hr;
 }
 
-DTWinVideo *dt_win_video_open(int width, int height, int fps, int bitrate,
-        int test, int cursor, int gop, int32_t *status) {
+DTVideo *dt_video_open(int width, int height, int fps, int bitrate, int gop, int32_t *status) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(hr)) {
         *status = hr;
         return NULL;
     }
-    DTWinVideo *video = calloc(1, sizeof(*video));
+    DTVideo *video = calloc(1, sizeof(*video));
     if (!video) {
         CoUninitialize();
         *status = E_OUTOFMEMORY;
@@ -124,8 +139,6 @@ DTWinVideo *dt_win_video_open(int width, int height, int fps, int bitrate,
     video->width = width;
     video->height = height;
     video->fps = fps;
-    video->test = test;
-    video->cursor = cursor;
     hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     if (FAILED(hr)) goto fail;
     video->mf_started = TRUE;
@@ -138,93 +151,68 @@ DTWinVideo *dt_win_video_open(int width, int height, int fps, int bitrate,
         V_VT(&low_latency) = VT_BOOL;
         V_BOOL(&low_latency) = VARIANT_TRUE;
         ICodecAPI_SetValue(video->controls, &dt_AVLowLatencyMode, &low_latency);
-        dt_win_set(video, &dt_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
-        dt_win_set(video, &dt_AVEncMPVGOPSize, gop);
-        dt_win_set(video, &dt_AVEncMPVDefaultBPictureCount, 0);
+        dt_video_set(video, &dt_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
+        dt_video_set(video, &dt_AVEncMPVGOPSize, gop);
+        dt_video_set(video, &dt_AVEncMPVDefaultBPictureCount, 0);
     }
-    hr = dt_win_media_type(video, TRUE, bitrate);
-    if (SUCCEEDED(hr)) hr = dt_win_media_type(video, FALSE, bitrate);
+    hr = dt_video_media_type(video, TRUE, bitrate);
+    if (SUCCEEDED(hr)) hr = dt_video_media_type(video, FALSE, bitrate);
     if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(video->encoder, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     if (SUCCEEDED(hr)) hr = IMFTransform_ProcessMessage(video->encoder, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     if (FAILED(hr)) goto fail;
 
-    if (!test) {
-        SetProcessDPIAware();
-        video->screen = GetDC(NULL);
-        if (!video->screen) {
-            hr = E_FAIL;
-            goto fail;
-        }
-        video->target = CreateCompatibleDC(video->screen);
-        BITMAPINFO info = {0};
-        info.bmiHeader.biSize = sizeof(info.bmiHeader);
-        info.bmiHeader.biWidth = width;
-        info.bmiHeader.biHeight = -height;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        video->bitmap = CreateDIBSection(video->screen, &info, DIB_RGB_COLORS, (void **)&video->rgb, NULL, 0);
-        if (!video->target || !video->bitmap) {
-            hr = E_OUTOFMEMORY;
-            goto fail;
-        }
-        video->previous = SelectObject(video->target, video->bitmap);
-        SetStretchBltMode(video->target, HALFTONE);
+    SetProcessDPIAware();
+    video->screen = GetDC(NULL);
+    if (!video->screen) {
+        hr = E_FAIL;
+        goto fail;
     }
+    if (!dt_surface_open(&video->target, video->screen, width, height)) {
+        hr = E_OUTOFMEMORY;
+        goto fail;
+    }
+    SetStretchBltMode(video->target.dc, HALFTONE);
     return video;
 
 fail:
     *status = hr;
-    dt_win_video_close(video);
+    dt_video_close(video);
     return NULL;
 }
 
 #include "nv12.h"
 
 // Prepares a bitmap for the whole screen. Returns FALSE to use GDI scaling.
-static BOOL dt_win_full(DTWinVideo *video) {
-    if (video->full) return TRUE;
-    if (video->full_dc) return FALSE; // tried before
-    video->full_dc = CreateCompatibleDC(video->screen);
-    if (!video->full_dc) return FALSE;
-    BITMAPINFO info = {0};
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = video->width * 2;
-    info.bmiHeader.biHeight = -video->height * 2;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    video->full_bitmap = CreateDIBSection(video->screen, &info, DIB_RGB_COLORS, (void **)&video->full, NULL, 0);
-    if (!video->full_bitmap) return FALSE;
-    video->full_previous = SelectObject(video->full_dc, video->full_bitmap);
-    return TRUE;
+static BOOL dt_video_full(DTVideo *video) {
+    if (!video->full.dc) dt_surface_open(&video->full, video->screen, video->width * 2, video->height * 2);
+    return video->full.pixels != NULL;
 }
 
-static BOOL dt_win_screen(DTWinVideo *video) {
+static BOOL dt_video_screen(DTVideo *video) {
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     if (sw <= 0 || sh <= 0) return FALSE;
     int w = video->width, h = video->height;
     if (w * sh > h * sw) w = h * sw / sh;
     else h = w * sh / sw;
     int x = (video->width - w) / 2, y = (video->height - h) / 2;
-    if (x || y) PatBlt(video->target, 0, 0, video->width, video->height, BLACKNESS);
+    if (x || y) PatBlt(video->target.dc, 0, 0, video->width, video->height, BLACKNESS);
     // CAPTUREBLT can disturb the local pointer on virtual display drivers.
     // Copy the desktop normally and draw the cursor only into our own bitmap.
     if (sw == video->width && sh == video->height) {
-        if (!BitBlt(video->target, 0, 0, w, h, video->screen, 0, 0, SRCCOPY)) return FALSE;
-    } else if (sw == 2 * video->width && sh == 2 * video->height && dt_win_full(video)) {
-        if (!BitBlt(video->full_dc, 0, 0, sw, sh, video->screen, 0, 0, SRCCOPY)) return FALSE;
+        if (!BitBlt(video->target.dc, 0, 0, w, h, video->screen, 0, 0, SRCCOPY)) return FALSE;
+    } else if (sw == 2 * video->width && sh == 2 * video->height && dt_video_full(video)) {
+        if (!BitBlt(video->full.dc, 0, 0, sw, sh, video->screen, 0, 0, SRCCOPY)) return FALSE;
         GdiFlush();
-        dt_half(video->full, video->rgb, video->width, video->height);
-    } else if (!StretchBlt(video->target, x, y, w, h, video->screen, 0, 0, sw, sh, SRCCOPY)) {
+        dt_half(video->full.pixels, video->target.pixels, video->width, video->height);
+    } else if (!StretchBlt(video->target.dc, x, y, w, h, video->screen, 0, 0, sw, sh, SRCCOPY)) {
         return FALSE;
     }
     CURSORINFO cursor = { .cbSize = sizeof(cursor) };
-    if (video->cursor && GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) &&
+    if (GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) &&
         cursor.ptScreenPos.x >= 0 && cursor.ptScreenPos.x < sw && cursor.ptScreenPos.y >= 0 && cursor.ptScreenPos.y < sh) {
         ICONINFO icon;
         if (GetIconInfo(cursor.hCursor, &icon)) {
-            DrawIconEx(video->target, x + cursor.ptScreenPos.x * w / sw - (int)icon.xHotspot,
+            DrawIconEx(video->target.dc, x + cursor.ptScreenPos.x * w / sw - (int)icon.xHotspot,
                 y + cursor.ptScreenPos.y * h / sh - (int)icon.yHotspot, cursor.hCursor,
                 0, 0, 0, NULL, DI_NORMAL);
             if (icon.hbmMask) DeleteObject(icon.hbmMask);
@@ -235,7 +223,7 @@ static BOOL dt_win_screen(DTWinVideo *video) {
     return TRUE;
 }
 
-int32_t dt_win_video_input(DTWinVideo *video, int64_t pts, int64_t duration, int number) {
+int32_t dt_video_input(DTVideo *video, int64_t pts, int64_t duration) {
     int pixels = video->width * video->height;
     DWORD bytes = pixels * 3 / 2;
     IMFSample *sample = NULL;
@@ -245,17 +233,8 @@ int32_t dt_win_video_input(DTWinVideo *video, int64_t pts, int64_t duration, int
     if (SUCCEEDED(hr)) hr = MFCreateMemoryBuffer(bytes, &buffer);
     if (SUCCEEDED(hr)) hr = IMFMediaBuffer_Lock(buffer, &data, NULL, NULL);
     if (SUCCEEDED(hr)) {
-        if (video->test) {
-            for (int y = 0; y < video->height; y++) {
-                for (int x = 0; x < video->width; x++)
-                    data[y * video->width + x] = ((x / 32 + y / 32 + number / 2) & 1) ? 188 : 54;
-            }
-            memset(data + pixels, 128, pixels / 2);
-        } else if (dt_win_screen(video)) {
-            dt_nv12(video->rgb, video->width, video->height, data);
-        } else {
-            hr = E_FAIL;
-        }
+        if (dt_video_screen(video)) dt_nv12(video->target.pixels, video->width, video->height, data);
+        else hr = E_FAIL;
         IMFMediaBuffer_Unlock(buffer);
     }
     if (SUCCEEDED(hr)) hr = IMFMediaBuffer_SetCurrentLength(buffer, bytes);
@@ -268,7 +247,7 @@ int32_t dt_win_video_input(DTWinVideo *video, int64_t pts, int64_t duration, int
     return hr;
 }
 
-int32_t dt_win_video_output(DTWinVideo *video, const void **data, uint32_t *size, int64_t *pts,
+int32_t dt_video_output(DTVideo *video, const void **data, uint32_t *size, int64_t *pts,
         const void **config, uint32_t *config_size) {
     MFT_OUTPUT_STREAM_INFO info;
     HRESULT hr = IMFTransform_GetOutputStreamInfo(video->encoder, 0, &info);
@@ -330,10 +309,4 @@ int32_t dt_win_video_output(DTWinVideo *video, const void **data, uint32_t *size
     *config = video->configuration;
     *config_size = video->configuration_size;
     return hr;
-}
-
-void dt_win_dimensions(int *width, int *height) {
-    SetProcessDPIAware();
-    *width = GetSystemMetrics(SM_CXSCREEN);
-    *height = GetSystemMetrics(SM_CYSCREEN);
 }
