@@ -44,7 +44,7 @@ On your iPhone, open Control Center, tap **Screen Mirroring**, and choose the na
 
 If something goes wrong, `%APPDATA%\Ferry\ferry.log` says what happened.
 
-## Build it yourself
+## Development
 
 You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
 
