@@ -1,10 +1,11 @@
 package main
 
 /*
+#cgo LDFLAGS: -ldwmapi
 #include <stddef.h>
 #include <stdint.h>
 long ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, const wchar_t *title, int width,
-	int height, void **opened);
+	int height, int black, void **opened);
 void ferry_shape(void *wnd, int width, int height);
 void ferry_close(void *wnd);
 void ferry_front(void *wnd);
@@ -54,12 +55,12 @@ func windowDir() string {
 
 // openWindow shows Ferry's window, or brings it to the front.
 func openWindow(url string) error {
-	mainWindow.show(url, "Ferry", 1080, 860)
+	mainWindow.show(url, "Ferry", 1080, 860, 0)
 	return nil
 }
 
 // openScreen shows the window with a phone's screen.
-func openScreen(url, phone string) { screenWindow.show(url, phone, 420, 880) }
+func openScreen(url, phone string) { screenWindow.show(url, phone, 420, 880, 1) }
 
 func closeScreen() {
 	if wnd := screenWindow.handle(); wnd != nil {
@@ -74,7 +75,7 @@ func shapeScreen(width, height int) {
 	}
 }
 
-func (w *ownWindow) show(url, title string, width, height int) {
+func (w *ownWindow) show(url, title string, width, height, black int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.open {
@@ -86,7 +87,7 @@ func (w *ownWindow) show(url, title string, width, height int) {
 	w.open = true
 	go func() {
 		runtime.LockOSThread() // for good: the window belongs to this thread
-		err := w.run(url, title, width, height)
+		err := w.run(url, title, width, height, black)
 		w.mu.Lock()
 		w.open = false
 		w.mu.Unlock()
@@ -99,7 +100,7 @@ func (w *ownWindow) show(url, title string, width, height int) {
 	}()
 }
 
-func (w *ownWindow) run(url, title string, width, height int) error {
+func (w *ownWindow) run(url, title string, width, height, black int) error {
 	loader := filepath.Join(windowDir(), "WebView2Loader.dll")
 	if b, _ := os.ReadFile(loader); !bytes.Equal(b, webviewLoader) {
 		if err := os.MkdirAll(windowDir(), 0o700); err != nil {
@@ -110,7 +111,7 @@ func (w *ownWindow) run(url, title string, width, height int) error {
 		}
 	}
 	text := func(s string) *C.wchar_t { return (*C.wchar_t)(unsafe.Pointer(u16(s))) }
-	if hr := C.ferry_window(text(loader), text(windowDir()), text(url), text(title), C.int(width), C.int(height), &w.wnd); hr < 0 {
+	if hr := C.ferry_window(text(loader), text(windowDir()), text(url), text(title), C.int(width), C.int(height), C.int(black), &w.wnd); hr < 0 {
 		return fmt.Errorf("Windows returned error %08x", uint32(hr))
 	}
 	return nil

@@ -67,7 +67,7 @@ def colors():
     """What the window looks like: the color at each place of a grid over it."""
     box = wintypes.RECT(); user32.GetWindowRect(wintypes.HWND(windows()[0][0]), ctypes.byref(box)); screen = ctypes.c_void_p(user32.GetDC(None))
     return [[gdi32.GetPixel(screen, x, y) & 0xffffff for x in range(box.left + 10, box.right - 10, 11)] for y in range(box.top + 6, box.bottom - 6, 20)]
-def drawn(): return sum(c == 0xeceadf for row in colors() for c in row) > 200   # the page's own background
+def drawn(): return sum(c == 0xfbfcfc for row in colors() for c in row) > 200   # the page's own background
 def edge(): return "--app=http://127.0.0.1" in subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"], capture_output=True, text=True).stdout
 def target(link):
     return subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:L).TargetPath"], env=os.environ | {"L": str(link)}, capture_output=True, text=True).stdout.strip()
@@ -83,7 +83,7 @@ print("OK  moved in from Downloads")
 
 until(lambda: len(windows()) == 1 and Path(windows()[0][1]) == there, "it has no window of its own")
 until(drawn, "its window stays empty"); assert not edge(), "it opened Edge as well"
-for row in colors(): print("   ", "".join(" " if c == 0xeceadf else "#" if c == 0x544410 else "+" for c in row))
+for row in colors(): print("   ", "".join(" " if c == 0xfbfcfc else "#" if c == 0xf1f2f1 else "+" for c in row))
 subprocess.run([str(there)], timeout=30); time.sleep(2); assert len(windows()) == 1, "it opened a second window"
 user32.PostMessageW(wintypes.HWND(windows()[0][0]), 0x10, 0, 0); until(lambda: not windows(), "its window didn't close")
 time.sleep(2); assert build() == BUILD, "it quit with its window"

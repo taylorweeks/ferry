@@ -5,163 +5,243 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ferry</title>
 <style>
+/* --base is also the title bar's color, in window_windows.c. tests/on_windows.py looks for --page. */
 :root{
-  --water:#dfeaec;--paper:#f8fbfb;--ink:#0b2831;--soft:#45606a;--line:#b9ccd1;
-  --hull:#0f4354;--hull2:#185a6f;--hull-ink:#f0f8f9;--hull-soft:#b4d1d8;--paint:#ffc629;--bad:#a8261c;--ok:#1d7a4c;--link:#0b5a73;
-  --sign:Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;
+  --base:#f1f2f1;--page:#fcfcfb;--card:#fff;--fill:rgb(0 0 0/.045);--fill2:rgb(0 0 0/.08);--line:rgb(0 0 0/.1);--ink:#17191a;--soft:#5f6668;
+  --accent:#0e5f73;--accent2:#0b4d5e;--on:#fff;--tint:rgb(14 95 115/.08);--live:#0f4252;--ok:#1f9d61;
+  --shadow:0 1px 2px rgb(0 0 0/.05);--lift:0 16px 48px rgb(0 0 0/.22);
+  --text:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;--title:"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif;
   color-scheme:light dark
 }
 @media (prefers-color-scheme:dark){:root{
-  --water:#0b2027;--paper:#12303a;--ink:#e8f2f4;--soft:#a5bfc6;--line:#2f525d;--hull:#164f62;--hull2:#1f6780;--link:#8fd3e6;--bad:#ff9d92;--ok:#6fd6a0
+  --base:#131516;--page:#1a1c1e;--card:#222527;--fill:rgb(255 255 255/.06);--fill2:rgb(255 255 255/.11);--line:rgb(255 255 255/.1);--ink:#eff1f1;--soft:#a2a9ab;
+  --accent:#74c5d8;--accent2:#92d5e4;--on:#06232b;--tint:rgb(116 197 216/.1);--live:#123f4d;--ok:#4fcf90;
+  --shadow:none;--lift:0 16px 48px rgb(0 0 0/.6)
 }}
 *{box-sizing:border-box}
-html{height:100%}
-body{margin:0;min-height:100%;background:var(--water);color:var(--ink);font:17px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
-h1,h2,h3{font-family:var(--sign);font-weight:600;margin:0;line-height:1.15}
-h1{font-size:38px}h2{font-size:26px}h3{font-size:20px}
-p{margin:0}
+html,body{height:100%}
+body{margin:0;display:grid;grid-template-columns:216px minmax(0,1fr);background:var(--base);color:var(--ink);font:15px/1.45 var(--text);overflow:hidden}
+h1,h2,h3{font-family:var(--title);font-weight:600;margin:0;line-height:1.25;letter-spacing:-.01em}
+h1{font-size:28px}h2{font-size:18px}h3{font-size:15px;letter-spacing:0}
+p,ul,ol{margin:0;padding:0;list-style:none}
+svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 button,input,textarea,select{font:inherit;color:inherit}
-button{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:9px 18px;min-height:44px;cursor:pointer}
-button:hover{border-color:currentColor}
-button.main{background:var(--paint);border-color:var(--paint);color:#1b1600;font-weight:600}
-button.main:hover{background:#ffd45c}
-button.big{font-size:20px;padding:13px 30px;min-height:56px}
-button.link{background:none;border:0;color:var(--link);text-decoration:underline;text-underline-offset:3px;padding:6px 8px;min-height:36px}
-button:disabled{opacity:.55;cursor:default}
-:focus-visible{outline:3px solid var(--paint);outline-offset:2px}
-main:focus,h1:focus,h2:focus{outline:none}
-small{font-size:15px;color:var(--soft)}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:0 15px;height:36px;white-space:nowrap;box-shadow:var(--shadow);cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+button:hover{background:color-mix(in srgb,var(--card),var(--ink) 5%)}
+button.main{background:var(--accent);border-color:transparent;color:var(--on);font-weight:600}
+button.main:hover{background:var(--accent2)}
+button.link,button.ib{background:none;border:0;box-shadow:none;color:var(--accent)}
+button.link{padding:0 8px;height:32px}
+button.link:hover{background:var(--tint)}
+button.ib{color:var(--soft);width:30px;height:30px;padding:0;flex:none;border-radius:6px}
+button.ib svg{width:17px;height:17px}
+button.ib:hover{background:var(--fill2);color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+input,textarea,select{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:0 12px;height:36px}
+::placeholder{color:var(--soft);opacity:1}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main:focus{outline:none}
+small{font-size:13px;color:var(--soft)}
+code{font:inherit}
 [hidden]{display:none!important}
-
-/* top bar */
-header{display:flex;align-items:center;gap:8px;padding:14px 28px;background:var(--hull);color:var(--hull-ink);flex-wrap:wrap}
-.logo{font:600 27px var(--sign);margin-right:12px}
-nav{display:flex;gap:0;flex:1;flex-wrap:wrap}
-nav button{background:none;border:0;border-bottom:4px solid transparent;border-radius:0;padding:8px 11px;white-space:nowrap}
-nav button[aria-current=page]{border-bottom-color:var(--paint);font-weight:600}
-nav button:hover{border-bottom-color:var(--hull-soft)}
-#status{display:flex;align-items:center;gap:9px;background:none;border:1px solid var(--hull-soft);border-radius:22px;padding:6px 16px;min-height:40px}
-#status::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid var(--hull-soft)}
-#onTV{background:var(--paint);border-color:var(--paint);color:#1b1600;border-radius:22px;padding:6px 18px;min-height:40px;font-weight:600}
-#status.on::before{background:#5fe0a0;border-color:#5fe0a0}
-.wrap{max-width:1120px;margin:0 auto;padding:30px 28px 50px}
-
-/* first-time setup */
-.setup{display:grid;grid-template-columns:320px 1fr;gap:48px;align-items:center;max-width:900px;margin:6vh auto 0}
-.qr{background:#fff;color:#000;padding:18px;border-radius:12px;aspect-ratio:1}
-.qr svg{display:block;width:100%;height:100%}
-.setup ol,.steps{padding:0;margin:24px 0;list-style:none;counter-reset:n}
-.setup ol li,.steps>li{counter-increment:n;position:relative;padding:3px 0 20px 52px}
-.setup ol li::before,.steps>li::before{content:counter(n);position:absolute;left:0;top:0;width:34px;height:34px;border-radius:50%;background:var(--hull);color:var(--hull-ink);font:600 18px/34px var(--sign);text-align:center}
-.wait{display:flex;align-items:center;gap:12px;font-weight:600}
-.wait::before{content:"";width:20px;height:20px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--hull2);animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(1turn)}}
-@media (prefers-reduced-motion:reduce){.wait::before{animation:none}}
-.done{max-width:640px;margin:6vh auto 0}
-.done>p{margin:12px 0 26px;font-size:19px}
-
-.fresh{position:sticky;top:12px;z-index:5;display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px 18px;margin-bottom:26px}
-
-/* home */
-.home{display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:start}
-.deck{background:var(--hull);color:var(--hull-ink);border-radius:14px 14px 44px 44px;padding:26px 28px 32px}
-.drop{border:3px dashed var(--paint);border-radius:12px;margin:18px 0;padding:36px 20px;text-align:center}
-.drop p{font-size:20px;margin-bottom:16px}
-.over .drop{background:var(--hull2);border-style:solid}
-.deck textarea{width:100%;background:var(--paper);color:var(--ink);border:0;border-radius:8px;padding:11px 14px;min-height:50px;resize:vertical;display:block}
-.say{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}
-.say button{min-height:50px}
-.deck .link,.deck small{color:var(--hull-soft)}
-.deck .link{color:var(--paint)}
-.deck progress{width:100%;height:10px;accent-color:var(--paint)}
-.queue{margin-top:22px}
-.queue .head{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.queue ul{list-style:none;padding:0;margin:8px 0 0}
-.queue li{display:flex;align-items:center;gap:13px;padding:10px 0;background:repeating-linear-gradient(90deg,var(--paint) 0 22px,transparent 22px 38px) 0 0/100% 2px no-repeat}
-.pic{width:46px;height:46px;border-radius:6px;object-fit:cover;flex:none;background:var(--hull2);display:grid;place-items:center;font:600 13px var(--sign);color:var(--hull-ink);overflow:hidden}
 .grow{flex:1;min-width:0}
 .name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.arrive .head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:20px;margin-bottom:18px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:16px;list-style:none;margin:0;padding:0}
+
+/* the side */
+aside{display:flex;flex-direction:column;gap:8px;padding:10px 10px 12px;min-width:0}
+nav{display:grid;gap:3px}
+nav button,#status{justify-content:flex-start;gap:12px;width:100%;height:40px;padding:0 12px;background:none;border:0;box-shadow:none;position:relative}
+nav button:hover,#status:hover{background:var(--fill)}
+nav button svg{color:var(--soft)}
+nav button[aria-current=page]{background:var(--fill2);font-weight:600}
+nav button[aria-current=page] svg{color:var(--accent)}
+nav button[aria-current=page]::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:2px;background:var(--accent)}
+#onTV{margin-top:auto;justify-content:flex-start;gap:12px;height:40px;padding:0 12px;background:var(--live);border-color:transparent;color:#fff}
+#onTV:hover{filter:brightness(1.15)}
+#status{margin-top:auto;font-size:14px}
+#onTV:not([hidden])+#status{margin-top:0}
+#status svg{color:var(--soft)}
+#status::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--soft);opacity:.5;margin-left:auto;flex:none}
+#status.on::after{background:var(--ok);opacity:1}
+
+main{background:var(--page);border:solid var(--line);border-width:1px 0 0 1px;border-radius:10px 0 0 0;padding:28px 32px 48px;overflow:auto;min-width:0;scrollbar-width:thin}
+.bare{grid-template-columns:minmax(0,1fr)}
+.bare aside{display:none}
+.bare main{border:0;border-radius:0}
+main>section{max-width:1240px}
+#v-tv,#v-settings{max-width:780px;margin:0 auto}
+
+/* cards with a line between the rows; the first line hides under the border */
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:var(--shadow)}
+.card+.card{margin-top:12px}
+.row{display:flex;align-items:center;gap:16px;min-height:60px;padding:12px 18px;margin-top:-1px;border-top:1px solid var(--line)}
+.row small{display:block;max-width:62ch;margin-top:1px}
+.row>svg{color:var(--soft)}
+.part{margin-top:34px}
+.part>.head,.home .head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;margin-bottom:10px}
+.switch{cursor:pointer}
+.switch:hover{background:var(--fill)}
+.switch input{appearance:none;flex:none;width:40px;height:22px;padding:0;border-radius:11px;border:1px solid var(--soft);background:none;margin:0;position:relative;cursor:pointer;transition:background .15s}
+.switch input::after{content:"";position:absolute;width:12px;height:12px;border-radius:50%;background:var(--soft);left:4px;top:4px;transition:transform .15s}
+.switch input:checked{background:var(--accent);border-color:transparent}
+.switch input:checked::after{transform:translateX(18px);background:var(--on)}
+details{margin-top:-1px;border-top:1px solid var(--line)}
+summary{display:flex;align-items:center;gap:16px;min-height:52px;padding:0 18px;cursor:pointer;list-style:none}
+summary:hover{background:var(--fill)}
+summary:focus-visible{outline-offset:-3px}
+summary svg{margin-left:auto;color:var(--soft);transition:transform .15s}
+details[open] summary svg{transform:rotate(180deg)}
+details>div{padding:2px 18px 18px;color:var(--soft);max-width:70ch}
+.dots li{position:relative;padding-left:18px;margin-bottom:8px}
+.dots li::before{content:"";position:absolute;left:3px;top:9px;width:4px;height:4px;border-radius:50%;background:var(--soft)}
+.addr{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.addr input{width:200px;color:var(--ink)}
+.addr button{color:var(--ink)}
+.wait{display:flex;align-items:center;gap:10px;color:var(--soft)}
+.wait::before{content:"";width:15px;height:15px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+.steps{counter-reset:n}
+.steps li{counter-increment:n;position:relative;padding:2px 0 2px 40px;margin-bottom:14px}
+.steps li:last-child{margin-bottom:0}
+.steps li::before{content:counter(n);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--tint);color:var(--accent);font-size:13px;font-weight:600;line-height:26px;text-align:center}
+
+/* first-time setup */
+.setup{display:grid;grid-template-columns:300px minmax(0,1fr);gap:56px;align-items:center;max-width:800px;margin:max(0px,calc(50vh - 260px)) auto 0}
+.qr{background:#fff;color:#444;padding:20px;border:1px solid var(--line);border-radius:14px;aspect-ratio:1;box-shadow:0 8px 28px rgb(0 0 0/.07)}
+.qr svg{display:block;width:100%;height:100%;stroke:none}
+.setup .steps{margin:24px 0 26px}
+.setup .links{display:flex;gap:4px;margin:14px 0 0 -8px}
+.done{max-width:620px;margin:max(0px,calc(50vh - 280px)) auto 0}
+.done>p{margin:8px 0 22px;color:var(--soft)}
+.done>button{margin-top:22px}
+
+.fresh{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 10px 10px 16px;margin-bottom:22px;box-shadow:0 4px 16px rgb(0 0 0/.07)}
+.fresh svg{color:var(--accent)}
+
+/* home */
+.home{display:grid;grid-template-columns:minmax(280px,5fr) minmax(0,8fr);gap:36px;align-items:start}
+.drop{display:grid;justify-items:center;border:1.5px dashed color-mix(in srgb,var(--soft),transparent 45%);border-radius:12px;padding:34px 20px 30px;text-align:center;transition:background .12s,border-color .12s}
+.drop>svg{width:44px;height:44px;padding:11px;border-radius:50%;background:var(--tint);color:var(--accent)}
+.drop p{margin:12px 0 14px;overflow-wrap:anywhere}
+.over .drop{background:var(--tint);border-color:var(--accent);border-style:solid}
+progress{appearance:none;width:100%;height:6px;border:0;margin:15px 0;border-radius:3px;overflow:hidden;background:var(--fill2)}
+progress::-webkit-progress-bar{background:var(--fill2)}
+progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
+.say{display:flex;align-items:flex-end;margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
+.say:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.say textarea{flex:1;min-width:0;background:none;border:0;outline:0;padding:11px 0 11px 14px;height:44px;max-height:160px;resize:none;field-sizing:content;min-height:44px;height:auto}
+.say button{width:32px;height:32px;padding:0;margin:6px}
+.say button svg{width:18px;height:18px;stroke-width:2}
+.queue{margin-top:26px}
+.queue .head{margin-bottom:0}
+#hint{display:block}
+.queue ul{margin-top:10px}
+.queue .row{gap:12px;min-height:58px;padding:9px 10px 9px 12px}
+.pic{width:38px;height:38px;border-radius:7px;object-fit:cover;flex:none;background:var(--fill);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--soft)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:18px 14px}
 .grid li{min-width:0}
-.tile{display:block;width:100%;aspect-ratio:1;padding:0;border-radius:10px;overflow:hidden;background:var(--paper);position:relative}
-.tile img{width:100%;height:100%;object-fit:cover;display:block}
-.tile b{font:600 26px var(--sign);color:var(--soft)}
-.tile.txt{padding:13px;text-align:left;overflow:hidden;line-height:1.4;font-size:15px;overflow-wrap:anywhere;display:flex;align-items:flex-start}
-.under{display:flex;align-items:center;gap:4px;font-size:15px}
-.under .link{font-size:15px;padding:4px 2px;flex:none}
-.empty{border:1px solid var(--line);border-radius:12px;padding:28px;color:var(--soft)}
-.empty h3{color:var(--ink);margin-bottom:8px}
+.tile{display:grid;place-items:center;align-content:center;gap:7px;width:100%;height:auto;aspect-ratio:1;padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--fill);box-shadow:none;position:relative;white-space:normal}
+.tile::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--line);transition:background .12s}
+.tile:hover{background:var(--fill)}
+.tile:hover::after{background:var(--fill)}
+.tile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tile svg{width:34px;height:34px;stroke-width:1.2;color:var(--soft)}
+.tile b{font-size:12px;font-weight:600;color:var(--soft);letter-spacing:.03em}
+.tile.txt{display:flex;align-items:flex-start;justify-content:flex-start;padding:13px;text-align:left;font-size:14px;line-height:1.45;overflow-wrap:anywhere;background:var(--card)}
+.tile.txt.url{color:var(--accent)}
+.under{display:flex;align-items:center;gap:2px;margin-top:7px;font-size:14px}
+.under small{font-size:12px}
+.under .ib:last-child{margin-right:-6px}
+.empty{display:grid;justify-items:center;text-align:center;padding:44px 28px;color:var(--soft)}
+.empty svg{width:30px;height:30px;stroke-width:1.3;margin-bottom:12px}
+.empty h3{color:var(--ink);margin-bottom:4px}
+.empty p{max-width:44ch}
+#none{border:1px solid var(--line);border-radius:12px;padding-block:72px}
 
-/* TV */
-.tvbox{max-width:780px;margin:26px 0 34px}
-.tvs{list-style:none;padding:0;margin:0 0 18px}
-.tvs li{display:flex;align-items:center;gap:20px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:12px}
-.tvs h3{overflow-wrap:anywhere}
-.stage{background:var(--hull);color:var(--hull-ink);border-radius:14px;padding:30px 32px}
-.stage p{margin:10px 0 22px;max-width:56ch}
-.stage .wait::before{border-color:var(--hull-soft);border-top-color:var(--paint)}
-.stage .wait{margin:0 0 22px;font-size:21px}
-.stage button:not(.main){background:none;border-color:var(--hull-soft)}
-.stage form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}
-.stage input{width:210px;background:var(--paper);color:var(--ink);border:0;border-radius:8px;padding:8px 14px;font:600 30px var(--sign);letter-spacing:.14em}
-.stage .acts{display:flex;gap:12px;flex-wrap:wrap}
-.addr{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
-.addr input{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:9px 14px;width:220px}
+/* what's showing now */
+.stage{background:var(--live);color:#fff;border-radius:12px;padding:24px 26px;margin-bottom:12px;--accent:#fff}
+.stage p{margin:4px 0 18px;max-width:60ch;color:rgb(255 255 255/.78)}
+.stage .wait{color:#fff;font-size:17px;margin:0 0 18px}
+.stage .wait::before{border-color:rgb(255 255 255/.25);border-top-color:#fff}
+.stage button{background:rgb(255 255 255/.12);border-color:transparent;box-shadow:none}
+.stage button:hover{background:rgb(255 255 255/.2)}
+.stage button.main{background:#fff;color:#0f4252}
+.stage button.main:hover{background:#e3eef1}
+.stage form,.stage .acts{display:flex;gap:10px;flex-wrap:wrap}
+.stage input{width:190px;height:44px;background:rgb(255 255 255/.1);border-color:rgb(255 255 255/.3);font-size:22px;font-weight:600;letter-spacing:.14em}
+.stage form button{height:44px}
 
-/* lists of things to do, settings, help */
-.lead{margin:8px 0 26px;color:var(--soft);max-width:62ch}
-.switch{display:flex;align-items:center;gap:24px;padding:18px 0;border-top:1px solid var(--line);cursor:pointer}
-.switch small{display:block;max-width:62ch}
-.switch input{appearance:none;flex:none;width:54px;height:31px;border-radius:16px;border:2px solid var(--soft);margin:0;position:relative;cursor:pointer}
-.switch input::after{content:"";position:absolute;width:19px;height:19px;border-radius:50%;background:var(--soft);left:4px;top:4px}
-.switch input:checked{background:var(--ok);border-color:var(--ok)}
-.switch input:checked::after{left:27px;background:var(--water)}
-.group{max-width:780px;margin-bottom:38px}
-.group h2{margin-bottom:14px}
-.place{display:flex;align-items:center;gap:16px;padding:0 0 18px;flex-wrap:wrap}
-.place code{font:inherit;color:var(--soft);overflow-wrap:anywhere;flex:1;min-width:200px}
-details{border-top:1px solid var(--line);max-width:780px}
-details:last-child{border-bottom:1px solid var(--line)}
-summary{padding:18px 0;font:600 20px var(--sign);cursor:pointer}
-details>div{padding:0 0 22px;max-width:66ch}
-details ul{margin:0;padding-left:22px}details li{margin-bottom:8px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--page);color:var(--ink);padding:26px 28px 22px;width:min(520px,94vw);max-height:92vh;box-shadow:var(--lift)}
+dialog::backdrop{background:rgb(0 0 0/.42)}
+dialog .end{display:flex;justify-content:flex-end;gap:8px;margin-top:24px;flex-wrap:wrap}
+dialog>p,dialog>ul{margin-top:12px;color:var(--soft)}
+dialog>p,.empty p,#hint{text-wrap:balance}
+#code{text-align:center;width:min(420px,94vw)}
+#code .qr{width:260px;margin:20px auto}
+#toast{position:fixed;left:50%;bottom:28px;translate:-50% 8px;background:var(--ink);color:var(--page);padding:10px 18px;border-radius:9px;width:max-content;max-width:min(90vw,520px);box-shadow:var(--lift);visibility:hidden;opacity:0;transition:opacity .15s,translate .15s,visibility .15s;z-index:9}
+#toast.on{visibility:visible;opacity:1;translate:-50% 0}
 
-dialog{border:0;border-radius:14px;background:var(--water);color:var(--ink);padding:30px 34px;width:min(680px,94vw);max-height:92vh}
-dialog::backdrop{background:rgb(5 25 32/.65)}
-dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-wrap:wrap}
-.steps>li button{margin-top:9px}
-#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--water);padding:14px 24px;border-radius:8px;max-width:90vw;visibility:hidden;z-index:9}
-#toast.on{visibility:visible}
-@media (max-width:860px){.home,.setup{grid-template-columns:1fr}.setup{margin-top:0}.qr{max-width:300px}}
+@media (max-width:860px){
+  body:not(.bare){grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  aside{flex-direction:row;align-items:center;padding:6px 10px}
+  nav{display:flex}
+  nav button{width:auto;gap:8px;padding:0 11px}
+  nav button[aria-current=page]::before{display:none}
+  #onTV,#status{width:auto;margin-top:0}
+  #status{margin-left:auto}
+  main{border-width:1px 0 0;border-radius:0;padding:22px 20px 40px}
+}
+@media (max-width:720px){
+  .home,.setup{grid-template-columns:minmax(0,1fr)}
+  .setup{margin-top:0;gap:28px}
+  .setup .qr{max-width:260px}
+  #statusT,#onTV span{display:none}
+}
+@media (max-width:480px){nav svg{display:none}nav button{padding:0 8px;font-size:14px}aside{padding-inline:6px;gap:2px}#status{gap:6px;padding:0 6px}main{padding-inline:16px}.row{flex-wrap:wrap}.switch{flex-wrap:nowrap}}
+@media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
-<header>
-  <span class="logo">Ferry</span>
-  <nav id="nav" aria-label="Main">
-    <button data-go="home">Send and receive</button>
-    <button data-go="tv">AirPlay</button>
-    <button data-go="settings">Settings</button>
+<body class="bare">
+<svg hidden>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M7 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2M12 14.5l5 5.5H7z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 20h8"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M13 4h7v7M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+</svg>
+<aside>
+  <nav aria-label="Main">
+    <button data-go="home"><svg><use href="#i-swap"/></svg>Send and receive</button>
+    <button data-go="tv"><svg><use href="#i-cast"/></svg>AirPlay</button>
+    <button data-go="settings"><svg><use href="#i-gear"/></svg>Settings</button>
   </nav>
-  <button id="onTV" hidden title="Stop showing this PC on the TV">Stop TV</button>
-  <button id="status" title="Pair a phone or show the code again">Starting</button>
-</header>
+  <button id="onTV" hidden title="Stop showing this PC on the TV" aria-label="Stop showing this PC on the TV"><svg><use href="#i-tv"/></svg><span>Stop TV</span></button>
+  <button id="status" title="Pair a phone or show the code again"><svg><use href="#i-phone"/></svg><span id="statusT">Starting</span></button>
+</aside>
 
-<main class="wrap" tabindex="-1">
-  <div id="fresh" class="fresh" hidden><p class="grow" id="freshT"></p><button class="main" id="freshB"></button></div>
+<main tabindex="-1">
+  <div id="fresh" class="fresh" hidden><svg><use href="#i-in"/></svg><p class="grow" id="freshT"></p><button class="main" id="freshB"></button></div>
   <section id="v-setup" hidden>
     <div class="setup">
       <div class="qr" data-qr></div>
       <div>
         <h1>Connect your iPhone</h1>
-        <ol>
+        <ol class="steps">
           <li>Make sure your iPhone is on the same Wi-Fi as this PC.</li>
           <li>Open the Camera app and point it at this code.</li>
           <li>Tap the link that pops up.</li>
         </ol>
         <p class="wait" id="waiting">Waiting for your iPhone</p>
-        <p style="margin-top:20px"><button class="link" style="padding-left:0" data-help>It's not working</button> <button class="link" id="skip">Skip for now</button></p>
+        <p class="links"><button class="link" data-help>It's not working</button><button class="link" id="skip">Skip for now</button></p>
       </div>
     </div>
   </section>
@@ -170,95 +250,99 @@ dialog .end{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-
     <div class="done">
       <h1>You're connected</h1>
       <p>Tap "Send photos" on your iPhone to try it. These are handy to turn on now, and you can change them later in Settings.</p>
-      <div data-sets="startMenu,startup,rightMenu"></div>
-      <p style="margin-top:26px"><button class="main big" id="finish">Start using Ferry</button></p>
+      <div class="card" data-sets="startMenu,startup,rightMenu"></div>
+      <button class="main" id="finish">Start using Ferry</button>
     </div>
   </section>
 
   <section id="v-home" hidden>
     <div class="home">
-      <div class="deck" id="deck">
-        <h2>Send to your iPhone</h2>
+      <div id="deck">
+        <div class="head"><h2>Send to your iPhone</h2></div>
         <div class="drop">
+          <svg><use href="#i-add"/></svg>
           <p id="dropText">Drag photos or files here</p>
-          <button class="main big" id="pick">Choose files</button>
-          <progress id="bar" max="1" value="0" hidden></progress>
+          <button class="main" id="pick">Choose files</button>
+          <progress id="bar" max="1" value="0" aria-label="Adding files" hidden></progress>
         </div>
         <input type="file" id="file" multiple hidden>
         <form class="say" id="say">
-          <textarea id="text" rows="1" aria-label="Message or link to send" placeholder="Or type a message or link"></textarea>
-          <button class="main">Send</button>
+          <textarea id="text" rows="1" aria-label="Message or link to send" placeholder="Type a message or link"></textarea>
+          <button class="main" title="Send" aria-label="Send"><svg><use href="#i-up"/></svg></button>
         </form>
         <div class="queue" id="queue" hidden>
           <div class="head"><h3>On its way</h3><button class="link" id="clear" hidden>Clear finished</button></div>
           <small id="hint"></small>
-          <ul id="out"></ul>
+          <ul class="card" id="out"></ul>
         </div>
       </div>
-      <div class="arrive">
-        <div class="head"><h2>From your iPhone</h2><button id="folder">Open folder</button></div>
+      <div>
+        <div class="head"><h2>From your iPhone</h2><button id="folder"><svg><use href="#i-folder"/></svg>Open folder</button></div>
         <ul class="grid" id="in"></ul>
-        <div class="empty" id="none" hidden><h3>Nothing here yet</h3><p>On your iPhone, open the Ferry page and tap "Send photos". They'll show up here and in your Downloads folder.</p></div>
+        <div class="empty" id="none" hidden><svg><use href="#i-in"/></svg><h3>Nothing here yet</h3><p>On your iPhone, open the Ferry page and tap "Send photos". They'll show up here and in your Downloads folder.</p></div>
       </div>
     </div>
   </section>
 
   <section id="v-tv" hidden>
-    <h1 style="margin-bottom:26px">AirPlay</h1>
-    <h2>This PC to your TV</h2>
-    <div class="tvbox" style="margin-top:14px">
+    <h1>AirPlay</h1>
+    <div class="part" style="margin-top:20px">
+      <div class="head"><h2>This PC to your TV</h2><small class="wait" id="tvLook"></small></div>
       <div id="tvStage" class="stage" hidden></div>
-      <div id="tvPick">
-        <ul class="tvs" id="tvs"></ul>
-        <p class="wait" id="tvLook">Looking for TVs</p>
-        <div class="empty" id="tvNone" hidden><h3>No TVs found</h3><p>Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn't listed" below.</p></div>
+      <div id="tvPick" class="card">
+        <ul id="tvs"></ul>
+        <div class="empty" id="tvNone"><svg><use href="#i-tv"/></svg><h3></h3><p></p></div>
+      </div>
+      <div class="card">
+        <div data-sets="tvSound,tvSmooth,tvCard"></div>
+        <details id="tvHelp"><summary>My TV isn't listed<svg><use href="#i-down"/></svg></summary><div><ul class="dots">
+          <li>It needs to be an Apple TV or a TV with AirPlay, turned on, and on the same Wi-Fi as this PC.</li>
+          <li>On an Apple TV, open Settings, then "AirPlay and HomeKit". Turn AirPlay on and set "Allow Access" to "Anyone on the Same Network".</li>
+          <li>You can also connect by address. On an Apple TV it's in Settings, then Network.</li></ul>
+          <form class="addr" id="tvAddr"><input id="tvIP" inputmode="decimal" aria-label="TV address" placeholder="192.168.1.50" spellcheck="false"><button>Connect</button></form></div></details>
+        <details><summary>A video shows up black<svg><use href="#i-down"/></svg></summary><div><p>Netflix, Apple TV+ and similar apps block copying their picture. Play those in the app on the TV.</p></div></details>
       </div>
     </div>
-    <div class="group" data-sets="tvSound,tvSmooth,tvCard"></div>
-    <details id="tvHelp"><summary>My TV isn't listed</summary><div><ul>
-      <li>It needs to be an Apple TV or a TV with AirPlay, turned on, and on the same Wi-Fi as this PC.</li>
-      <li>On an Apple TV, open Settings, then "AirPlay and HomeKit". Turn AirPlay on and set "Allow Access" to "Anyone on the Same Network".</li>
-      <li>You can also connect by address. On an Apple TV it's in Settings, then Network.</li></ul>
-      <form class="addr" id="tvAddr"><input id="tvIP" inputmode="decimal" aria-label="TV address" placeholder="192.168.1.50" spellcheck="false"><button>Connect</button></form></div></details>
-    <details><summary>A video shows up black</summary><div><p>Netflix, Apple TV+ and similar apps block copying their picture. Play those in the app on the TV.</p></div></details>
-    <h2 style="margin:38px 0 14px">Your iPhone to this PC</h2>
-    <div class="tvbox" style="margin:0">
-      <div class="stage" id="phoneOn" hidden><h2 id="phoneName"></h2><p>Its screen is in a window of its own.</p><div class="acts"><button id="phoneStop">Stop</button></div></div>
-      <ol class="steps" id="phoneHow">
-        <li>On your iPhone, open Control Center and tap Screen Mirroring (two overlapping rectangles).</li>
-        <li>Choose <b id="pcName"></b>. Both need to be on the same Wi-Fi.</li></ol>
+    <div class="part">
+      <div class="head"><h2>Your iPhone to this PC</h2></div>
+      <div class="stage" id="phoneOn" hidden><h2 id="phoneName"></h2><p>Its screen is in a window of its own.</p><div class="acts"><button class="main" id="phoneStop">Stop</button></div></div>
+      <div class="card">
+        <div data-sets="screens"></div>
+        <div class="row" id="phoneHow"><ol class="steps">
+          <li>On your iPhone, open Control Center and tap Screen Mirroring (two overlapping rectangles).</li>
+          <li>Choose <b id="pcName"></b>. Both need to be on the same Wi-Fi.</li></ol></div>
+      </div>
     </div>
-    <div class="group" data-sets="screens"></div>
   </section>
 
   <section id="v-settings" hidden>
-    <div class="group"><h2>Where files are saved</h2>
-      <div class="place"><code id="where"></code><button id="change">Change folder</button></div>
-      <div data-sets="jpg"></div></div>
-    <div class="group"><h2>On this PC</h2><div data-sets="startMenu,startup,rightMenu,notify"></div></div>
-    <div class="group"><h2>Your iPhone</h2>
-      <div class="place"><p class="grow">Connect another iPhone or iPad, or show the code again.<br><small>Files go straight over your Wi-Fi and aren't encrypted, so use Ferry at home, not on public Wi-Fi.</small></p><button id="again">Show the code</button></div>
+    <h1>Settings</h1>
+    <div class="part" style="margin-top:20px"><div class="head"><h2>Files from your iPhone</h2></div><div class="card">
+      <div class="row"><p class="grow">Saved in<small id="where" style="overflow-wrap:anywhere"></small></p><button id="change">Change folder</button></div>
+      <div data-sets="jpg"></div></div></div>
+    <div class="part"><div class="head"><h2>On this PC</h2></div><div class="card" data-sets="startMenu,startup,rightMenu,notify"></div></div>
+    <div class="part"><div class="head"><h2>Your iPhone</h2></div><div class="card">
+      <div class="row"><p class="grow">Connect another iPhone or iPad, or show the code again<small>Files go straight over your Wi-Fi and aren't encrypted, so use Ferry at home, not on public Wi-Fi.</small></p><button id="again">Show the code</button></div>
       <div data-sets="clip"></div>
-      <div class="place" style="border-top:1px solid var(--line);padding-top:18px"><p class="grow">Disconnect every phone.<br><small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div>
-    <div class="group"><h2>Your TV</h2><div class="place"><p class="grow">Forget the TVs this PC has paired with.</p><button id="forget">Forget TVs</button></div></div>
-    <div class="group"><h2>Updates</h2><div class="place"><p class="grow">Ferry updates itself when you aren't using it.<br><small id="ver"></small></p><button id="look">Check now</button></div></div>
+      <div class="row"><p class="grow">Disconnect every phone<small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div></div>
+    <div class="part"><div class="head"><h2>Your TV</h2></div><div class="card"><div class="row"><p class="grow">Forget the TVs this PC has paired with</p><button id="forget">Forget TVs</button></div></div></div>
+    <div class="part"><div class="head"><h2>Updates</h2></div><div class="card"><div class="row"><p class="grow">Ferry updates itself when you aren't using it<small id="ver"></small></p><button id="look">Check now</button></div></div></div>
   </section>
-
 </main>
 
 <dialog id="code" aria-labelledby="codeT"><h2 id="codeT">Scan with your iPhone camera</h2>
-  <div class="qr" data-qr style="width:300px;margin:20px auto"></div>
-  <p style="text-align:center">Your iPhone needs to be on the same Wi-Fi as this PC.</p>
+  <div class="qr" data-qr></div>
+  <p>Your iPhone needs to be on the same Wi-Fi as this PC.</p>
   <div class="end"><button data-help>It's not working</button><button class="main" data-close autofocus>Done</button></div></dialog>
 <dialog id="trouble" aria-labelledby="trT"><h2 id="trT">If your iPhone can't open the page</h2>
-  <ul style="padding-left:22px;margin:18px 0">
+  <ul class="dots">
     <li>Check that the iPhone is on Wi-Fi, not cellular, and not on a guest network.</li>
     <li>On this PC, open Windows Security, then "Firewall &amp; network protection", then "Allow an app through firewall". Tick Private next to Ferry.</li>
     <li>In Windows Settings, open your Wi-Fi network's properties and choose "Private network".</li>
     <li>Turn off any VPN on the PC and the iPhone.</li></ul>
-  <p id="ipBox" hidden><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"></select></label></p>
+  <p id="ipBox" hidden><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;color:var(--ink)"></select></label></p>
   <div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
-<dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p style="margin-top:12px">You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
+<dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p>You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
 <div id="toast" role="status"></div>
 
 <script src="/lib/qrcode.js"></script>
@@ -276,15 +360,18 @@ async function post(path, body) {
 const act = (what, body, done) => post('/do/' + what, body).then(() => { if (done) toast(done); return true }).catch(e => { toast(e.message); return false });
 const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
 const btn = (t, f, c = '') => el('button', { type: 'button', textContent: t, className: c, onclick: f });
+const ico = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.innerHTML = `<use href="#i-${n}"/>`; return s };
+const ib = (n, t, f) => el('button', { type: 'button', className: 'ib', title: t, ariaLabel: t, onclick: f }, ico(n));
+const when = t => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) };
 const ext = n => (n.match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'file').toUpperCase();
 const shows = n => /\.(jpe?g|png|gif|webp|bmp)$/i.test(n);
 
 function go(v, focus = true) {
   view = v;
   for (const s of all('main>section')) s.hidden = s.id !== 'v-' + v;
-  $('nav').hidden = $('status').hidden = v === 'setup' || v === 'done';
+  document.body.classList.toggle('bare', v === 'setup' || v === 'done');
   for (const b of all('[data-go]')) b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
-  scrollTo(0, 0);
+  document.querySelector('main').scrollTop = 0;
   clearInterval(scanT);
   if (v === 'tv') { look(); scanT = setInterval(look, 20000) }
   if (focus) document.querySelector('main').focus({ preventScroll: true });
@@ -316,24 +403,26 @@ function drawOut() {
   $('queue').hidden = !o.length;
   $('clear').hidden = !o.some(i => i.taken);
   $('hint').textContent = o.some(i => !i.taken) ? 'Open the Ferry page on your iPhone to get these.' : 'Your iPhone has everything.';
-  $('out').replaceChildren(...o.map(i => el('li', {},
+  $('out').replaceChildren(...o.map(i => el('li', { className: 'row' },
     i.kind === 'text' ? el('span', { className: 'pic', textContent: 'Text' }) : shows(i.name) ? el('img', { className: 'pic', src: '/thumb/' + i.id, alt: '' }) : el('span', { className: 'pic', textContent: ext(i.name) }),
     el('span', { className: 'grow' }, el('span', { className: 'name', textContent: i.kind === 'text' ? i.text : i.name }), el('small', { textContent: i.taken ? 'Received' : 'Waiting' })),
-    btn(i.taken ? 'Clear' : 'Cancel', () => act('remove', { id: i.id }), 'link'))));
+    ib('x', i.taken ? 'Clear' : 'Cancel', () => act('remove', { id: i.id })))));
 }
 
 // ----- receiving -----
 function drawIn() {
   $('none').hidden = S.in.length > 0;
+  const under = (name, about, ...b) => el('div', { className: 'under' }, el('span', { className: 'grow' }, el('span', { className: 'name', textContent: name, title: name }), el('small', { className: 'name', textContent: about })), ...b);
   $('in').replaceChildren(...S.in.map(i => {
     if (i.kind === 'text') {
       const link = /https?:\/\//.test(i.text), f = () => act(link ? 'link' : 'copy', { id: i.id }, link ? '' : 'Copied');
-      return el('li', {}, el('button', { type: 'button', className: 'tile txt', textContent: i.text.slice(0, 160), title: i.text, onclick: f }),
-        el('div', { className: 'under' }, btn(link ? 'Open link' : 'Copy', f, 'link'), link ? btn('Copy', () => act('copy', { id: i.id }, 'Copied'), 'link') : null));
+      return el('li', {}, el('button', { type: 'button', className: 'tile txt' + (link ? ' url' : ''), textContent: i.text.slice(0, 160), title: i.text, onclick: f }),
+        under(link ? 'Link' : 'Message', when(i.at), link ? ib('open', 'Open link', f) : null, ib('copy', 'Copy', () => act('copy', { id: i.id }, 'Copied'))));
     }
+    const plain = () => [ico('file'), el('b', { textContent: ext(i.name) })];
     return el('li', {}, el('button', { type: 'button', className: 'tile', title: 'Open ' + i.name, ariaLabel: 'Open ' + i.name, onclick: () => act('open', { id: i.id }) },
-      i.heic ? el('small', { textContent: 'Getting ready' }) : shows(i.name) ? el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(el('b', { textContent: ext(i.name) })) }) : el('b', { textContent: ext(i.name) })),
-      el('div', { className: 'under' }, el('span', { className: 'name grow', textContent: i.name, title: i.name }), btn('Find', () => act('reveal', { id: i.id }), 'link')));
+      ...i.heic ? [el('small', { textContent: 'Getting ready' })] : shows(i.name) ? [el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(...plain()) })] : plain()),
+      under(i.name, `${size(i.size)}, ${when(i.at)}`, ib('folder', 'Show in folder', () => act('reveal', { id: i.id }))));
   }));
 }
 
@@ -354,7 +443,7 @@ function drawSettings() {
   $('where').textContent = S.settings.folder;
   $('ver').textContent = `Version ${S.version}${S.build ? '.' + S.build : ''}`;
   $('look').hidden = !S.build;
-  for (const box of all('[data-sets]')) box.replaceChildren(...box.dataset.sets.split(',').map(k => el('label', { className: 'switch' },
+  for (const box of all('[data-sets]')) box.replaceChildren(...box.dataset.sets.split(',').map(k => el('label', { className: 'row switch' },
     el('span', { className: 'grow' }, sets[k][0], sets[k][1] ? el('small', { textContent: sets[k][1] }) : null),
     el('input', { type: 'checkbox', role: 'switch', checked: S.settings[k], onchange: e => act('set', { id: k, on: e.target.checked }).then(ok => { if (!ok) e.target.checked = !e.target.checked }) }))));
 }
@@ -405,11 +494,13 @@ function drawTV() {
   $('onTV').hidden = st !== 'on';
   $('tvPick').hidden = !!st;
   $('tvStage').hidden = !st;
-  $('tvs').replaceChildren(...list.map(t => el('li', {}, el('div', { className: 'grow' }, el('h3', { textContent: t.name }), el('small', { textContent: tvName(t) })),
+  $('tvs').replaceChildren(...list.map(t => el('li', { className: 'row' }, ico('tv'), el('div', { className: 'grow' }, el('h3', { textContent: t.name }), el('small', { textContent: tvName(t) })),
     btn('Connect', () => act('tvstart', { id: t.id }), 'main'))));
-  $('tvLook').textContent = list.length ? 'Looking for more' : 'Looking for TVs';
-  $('tvLook').hidden = !scanning;
-  $('tvNone').hidden = scanning || list.length > 0;
+  $('tvLook').textContent = list.length ? 'Looking for more' : 'Looking';
+  $('tvLook').hidden = !scanning || !!st;
+  $('tvNone').hidden = list.length > 0;
+  $('tvNone').querySelector('h3').textContent = scanning ? 'Looking for TVs' : 'No TVs found';
+  $('tvNone').querySelector('p').textContent = scanning ? 'This takes a few seconds.' : 'Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn\'t listed" below.';
   if (!st || !changed('stage', now)) return;
   const box = $('tvStage'), acts = (...b) => el('div', { className: 'acts' }, ...b);
   if (st === 'connecting') box.replaceChildren(el('p', { className: 'wait', textContent: `Connecting to ${name}` }), acts(btn('Cancel', stopTV)));
@@ -417,8 +508,8 @@ function drawTV() {
   if (st === 'error') box.replaceChildren(el('h2', { textContent: now.dropped ? `Lost ${name}` : `Couldn't connect to ${name}` }), el('p', { textContent: now.error }), acts(now.again ? btn('Pair again', again(true), 'main') : btn('Try again', again(false), 'main'), btn('Choose another TV', stopTV)));
   if (st === 'pin' || st === 'password') {
     const pin = st === 'pin', i = el('input', { id: 'tvCode', type: 'text', inputMode: pin ? 'numeric' : 'text', autocomplete: 'off', spellcheck: false, maxLength: pin ? 8 : 64, ariaLabel: pin ? 'Code' : 'Password' });
-    const f = el('form', { onsubmit: e => { e.preventDefault(); act('tvcode', { value: i.value }) } }, i, el('button', { className: 'main', textContent: 'Connect' }));
-    box.replaceChildren(el('h2', { textContent: pin ? 'Type the code on your TV' : `Type the AirPlay password for ${name}` }), el('p', { textContent: pin ? `${name} is showing a number. You only do this the first time.` : 'It was set in the TV\'s AirPlay settings.' }), f, acts(btn('Cancel', stopTV)));
+    const f = el('form', { onsubmit: e => { e.preventDefault(); act('tvcode', { value: i.value }) } }, i, el('button', { className: 'main', textContent: 'Connect' }), btn('Cancel', stopTV));
+    box.replaceChildren(el('h2', { textContent: pin ? 'Type the code on your TV' : `Type the AirPlay password for ${name}` }), el('p', { textContent: pin ? `${name} is showing a number. You only do this the first time.` : 'It was set in the TV\'s AirPlay settings.' }), f);
     if (view !== 'tv') go('tv');
     i.focus();
   }
@@ -427,7 +518,7 @@ function drawTV() {
 function draw() {
   const on = S.online;
   $('status').className = on ? 'on' : '';
-  $('status').textContent = on ? 'iPhone connected' : !S.addr ? 'This PC is offline' : S.paired ? 'iPhone not open' : 'Connect iPhone';
+  $('statusT').textContent = on ? 'iPhone connected' : !S.addr ? 'This PC is offline' : S.paired ? 'iPhone not open' : 'Connect iPhone';
   if (changed('qr', [S.link, S.ips])) drawQR();
   if (changed('out', S.out)) drawOut();
   if (changed('in', S.in)) drawIn();
@@ -458,8 +549,8 @@ async function follow() {
       if (S && S.version + S.build !== now.version + now.build) return location.reload(); // it just updated
       S = now;
     } catch {
-      if ($('status').textContent !== 'Ferry is closed') toast(updating ? 'Updating Ferry. This takes a few seconds.' : 'Ferry has closed. Open it again to keep going.');
-      $('status').textContent = 'Ferry is closed'; $('status').className = '';
+      if ($('statusT').textContent !== 'Ferry is closed') toast(updating ? 'Updating Ferry. This takes a few seconds.' : 'Ferry has closed. Open it again to keep going.');
+      $('statusT').textContent = 'Ferry is closed'; $('status').className = '';
       await new Promise(f => setTimeout(f, 3000));
       if (S) S.v = '';
       continue;

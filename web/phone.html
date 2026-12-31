@@ -4,65 +4,89 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f2f2f1" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#0b0c0d" media="(prefers-color-scheme:dark)">
 <title>Ferry</title>
 <style>
 :root{
-  --water:#dfeaec;--paper:#f8fbfb;--ink:#0b2831;--soft:#45606a;--line:#b9ccd1;
-  --hull:#0f4354;--hull-ink:#f0f8f9;--hull-soft:#b4d1d8;--paint:#ffc629;
-  --sign:"DIN Alternate",Bahnschrift,"Avenir Next Condensed",sans-serif;color-scheme:light dark
+  --page:#f2f2f1;--card:#fff;--fill:rgb(0 0 0/.055);--line:rgb(0 0 0/.11);--ink:#17191a;--soft:#61686a;
+  --accent:#0e5f73;--on:#fff;--tint:rgb(14 95 115/.1);--ok:#1f9d61;color-scheme:light dark
 }
-@media (prefers-color-scheme:dark){:root{--water:#0b2027;--paper:#12303a;--ink:#e8f2f4;--soft:#a5bfc6;--line:#2f525d;--hull:#164f62}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--water);color:var(--ink);font:18px/1.45 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
-h1,h2,h3{font-family:var(--sign);margin:0;line-height:1.15}h1{font-size:30px}h2{font-size:24px;margin-bottom:12px}h3{font-size:20px}
-p{margin:0}small{font-size:15px;color:var(--soft)}[hidden]{display:none!important}
-.top{background:var(--hull);color:var(--hull-ink);border-radius:0 0 40px 40px;padding:max(18px,env(safe-area-inset-top)) 20px 30px}
+@media (prefers-color-scheme:dark){:root{
+  --page:#0b0c0d;--card:#1b1d1f;--fill:rgb(255 255 255/.09);--line:rgb(255 255 255/.12);--ink:#f1f3f3;--soft:#a0a7a9;
+  --accent:#74c5d8;--on:#06232b;--tint:rgb(116 197 216/.14);--ok:#4fcf90
+}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--page);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,p{margin:0}h1{font-size:34px;line-height:1.15;letter-spacing:-.02em}h2{font-size:20px;line-height:1.25;letter-spacing:-.01em;margin-bottom:12px}
+small{font-size:15px;color:var(--soft)}[hidden]{display:none!important}
+svg{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .in{max-width:560px;margin:0 auto}
-.top small{color:var(--hull-soft)}
-.top .two{margin-top:18px}
-.body{padding:28px 20px max(60px,env(safe-area-inset-bottom))}
-section{margin-bottom:36px}
-button,.btn{font:600 18px -apple-system,system-ui,sans-serif;color:inherit;min-height:54px;padding:11px 18px;border:1px solid var(--line);border-radius:12px;background:var(--paper);text-decoration:none;display:flex;align-items:center;justify-content:center;width:100%;text-align:center}
-.main{background:var(--paint);border-color:var(--paint);color:#1b1600}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.two .main{min-height:104px;font:600 21px var(--sign);padding:10px 6px;white-space:nowrap;flex-direction:column;gap:7px}
-.two svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-:focus-visible{outline:3px solid var(--paint);outline-offset:3px}
-#prog{margin-top:18px;font-size:19px}
-progress{width:100%;height:14px;accent-color:var(--paint);display:block;margin-top:10px}
-.card{background:var(--paper);border-radius:14px;padding:16px;margin-bottom:14px}
-.card img,.card video{display:block;width:100%;max-height:60vh;object-fit:contain;border-radius:8px;margin-bottom:10px;background:var(--water);-webkit-touch-callout:default}
+.top{padding:max(22px,env(safe-area-inset-top)) 20px 0}
+#who{display:flex;align-items:baseline;gap:8px;margin-top:4px}
+#who::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--soft);opacity:.5;flex:none;translate:0 -1px}
+#who.on::before{background:var(--ok);opacity:1}
+.top .two{margin-top:22px}
+.body{padding:34px 20px max(48px,env(safe-area-inset-bottom))}
+section{margin-bottom:34px}
+button,.btn{font:600 17px -apple-system,system-ui,sans-serif;color:var(--accent);min-height:50px;padding:10px 16px;border:0;border-radius:12px;background:var(--tint);text-decoration:none;display:flex;align-items:center;justify-content:center;gap:9px;width:100%;text-align:center;transition:opacity .1s}
+button:active,.btn:active{opacity:.6}
+.main{background:var(--accent);color:var(--on)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two .tall{min-height:92px;border-radius:16px;padding:10px 6px;white-space:nowrap;flex-direction:column}
+.two .tall svg{width:28px;height:28px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#prog{margin-top:22px;background:var(--card);border-radius:16px;padding:20px;min-height:92px;font-weight:600}
+progress{appearance:none;-webkit-appearance:none;width:100%;height:6px;border:0;border-radius:3px;overflow:hidden;background:var(--fill);display:block;margin-top:14px}
+progress::-webkit-progress-bar{background:var(--fill)}
+progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px;overflow:hidden}
+.card img,.card video{display:block;width:calc(100% + 32px);margin:-16px -16px 14px;max-height:56vh;object-fit:cover;background:var(--fill);-webkit-touch-callout:default}
+.card video{object-fit:contain}
 .name{overflow-wrap:anywhere;font-weight:600}
 .text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;-webkit-user-select:text;user-select:text}
 .card .row{display:flex;gap:10px;margin-top:14px}
-textarea{font:inherit;color:inherit;width:100%;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:92px;display:block;margin-bottom:12px}
-.stack{display:grid;gap:12px}
-.list{border-top:1px solid var(--line)}
-.list button{justify-content:flex-start;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:15px 28px 15px 0;position:relative;display:block}
-.list button::after{content:"";position:absolute;right:6px;top:50%;width:10px;height:10px;border:solid var(--soft);border-width:2.5px 2.5px 0 0;transform:translateY(-50%) rotate(45deg)}
-.list small{display:block;font-weight:400}
-#guide{position:fixed;inset:0;background:var(--water);overflow:auto;padding:max(18px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));z-index:5}
+.card .row>*{min-height:44px;border-radius:10px}
+.card .row .quiet{background:var(--fill);color:var(--ink)}
+textarea{font:inherit;color:inherit;width:100%;background:var(--card);border:0;border-radius:16px;padding:15px 16px;min-height:96px;display:block;margin-bottom:12px;resize:none}
+textarea:focus-visible{outline-width:2px;outline-offset:0}
+::placeholder{color:var(--soft);opacity:1}
+.stack{display:grid;gap:10px}
+.list{background:var(--card);border-radius:16px;overflow:hidden}
+.list button{color:var(--ink);background:none;border-radius:0;padding:0 16px 0 0;gap:0;justify-content:flex-start;text-align:left}
+.list button:active{background:var(--fill);opacity:1}
+.list button:focus-visible{outline-offset:-3px}
+.list i{flex:none;display:grid;place-items:center;width:34px;height:34px;margin:0 13px;border-radius:9px;background:var(--tint);color:var(--accent)}
+.list i svg{width:20px;height:20px}
+.list span{flex:1;padding:12px 14px 13px 0}
+.list button+button span,.list button+button::after{border-top:1px solid var(--line)}
+.list button::after{content:"";align-self:stretch;width:9px;background:linear-gradient(var(--soft),var(--soft)) center/100% 100%;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 15' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5l6 6-6 6'/%3E%3C/svg%3E") center/9px 15px no-repeat;opacity:.7}
+.list small{display:block;font-weight:400;margin-top:1px;line-height:1.3}
+#guide{position:fixed;inset:0;background:var(--page);overflow:auto;padding:max(14px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));z-index:5}
 #guide .in{min-height:100%;display:flex;flex-direction:column}
 #gHead{display:flex;justify-content:space-between;align-items:center;gap:12px}
-#gHead button{width:auto;min-height:44px}
-#gStep{flex:1;padding:30px 0;font-size:22px;line-height:1.4}
-#gStep h2{font-size:32px;margin-bottom:18px}
-#gStep .copy{margin-top:22px;font-size:18px}
-#gStep input{font-size:15px;width:100%;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
-#gStep b{background:var(--paper);border-radius:6px;padding:1px 8px}
+#gHead button{width:auto;min-height:44px;background:none;padding:0 0 0 12px}
+#gCount:focus{outline:none}
+#gBar{margin-top:10px;height:4px}
+#gStep{flex:1;padding:36px 0;font-size:19px;line-height:1.5}
+#gStep h2{font-size:30px;letter-spacing:-.02em;margin-bottom:14px}
+#gStep .copy{margin-top:24px;font-size:17px}
+#gStep input{font-size:16px;width:100%;color:var(--soft);background:var(--card);border:0;border-radius:12px;padding:14px 15px;margin-bottom:10px}
+#gStep b{background:var(--fill);border-radius:6px;padding:1px 7px;font-weight:600}
 #gStep p+p{margin-top:14px}
-#msg{position:fixed;left:20px;right:20px;bottom:max(20px,env(safe-area-inset-bottom));background:var(--ink);color:var(--water);padding:16px 18px;border-radius:12px;visibility:hidden;text-align:center;z-index:9}
-#msg.on{visibility:visible}
+#msg{position:fixed;left:20px;right:20px;bottom:max(20px,env(safe-area-inset-bottom));max-width:480px;margin:auto;background:var(--ink);color:var(--page);font-size:16px;padding:14px 18px;border-radius:14px;box-shadow:0 10px 36px rgb(0 0 0/.25);visibility:hidden;opacity:0;translate:0 8px;transition:opacity .18s,translate .18s,visibility .18s;text-align:center;z-index:9}
+#msg.on{visibility:visible;opacity:1;translate:0 0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <div class="top"><div class="in">
   <h1>Ferry</h1><small id="who" role="status">Connecting to your PC</small>
   <div class="two" id="sendBtns">
-    <button class="main" id="photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5.5-5 3.5 3 3-2.5 4.5 4"/></svg>Send photos</button>
-    <button class="main" id="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5"/></svg>Send files</button>
+    <button class="main tall" id="photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5.5-5 3.5 3 3-2.5 4.5 4"/></svg>Send photos</button>
+    <button class="tall" id="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></svg>Send files</button>
   </div>
-  <div id="prog" hidden><span id="progText"></span><progress id="bar" max="1" value="0"></progress></div>
+  <div id="prog" hidden><span id="progText"></span><progress id="bar" max="1" value="0" aria-label="Sending"></progress></div>
   <input type="file" id="fPhotos" accept="image/*,video/*" multiple hidden>
   <input type="file" id="fFiles" multiple hidden>
 </div></div>
@@ -79,16 +103,17 @@ textarea{font:inherit;color:inherit;width:100%;background:var(--paper);border:1p
     </div>
   </section>
 
-  <section><h2>Make it faster</h2>
-    <p style="margin-bottom:12px"><small>Set these up once in Apple's Shortcuts app. Each guide goes one step at a time.</small></p>
+  <section><h2 style="margin-bottom:4px">Make it faster</h2>
+    <p style="margin-bottom:14px"><small>Set these up once in Apple's Shortcuts app. Each guide goes one step at a time.</small></p>
     <div class="list" id="guides"></div>
   </section>
 </div></div>
 
 <div id="guide" role="dialog" aria-modal="true" aria-labelledby="gCount" hidden><div class="in">
   <div id="gHead"><small id="gCount" tabindex="-1"></small><button id="gClose">Close</button></div>
+  <progress id="gBar" aria-hidden="true"></progress>
   <div id="gStep"></div>
-  <div class="two"><button id="gBack">Back</button><button class="main" id="gNext" style="min-height:54px;font-size:19px">Next</button></div>
+  <div class="two"><button id="gBack">Back</button><button class="main" id="gNext">Next</button></div>
 </div></div>
 <div id="msg" role="alert"></div>
 
@@ -100,6 +125,7 @@ const lost = 'Can\'t reach your PC. Check that Ferry is open there and this phon
 let msgT, last = '', host = '', addr = location.origin + base, byName = false;
 const msg = m => { $('msg').textContent = m; $('msg').className = 'on'; clearTimeout(msgT); msgT = setTimeout(() => $('msg').className = '', 4500) };
 const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
+const who = (t, on) => { $('who').textContent = t; $('who').className = on ? 'on' : '' };
 const linkIn = s => s.match(/https?:\/\/[^\s<>"]+/)?.[0];
 
 // Safari only offers its clipboard API on https pages, so copy the older way.
@@ -145,7 +171,7 @@ const done = i => post('done', { id: i.id });
 function draw(items) {
   $('wait').hidden = !items.length;
   $('items').replaceChildren(...items.map(i => {
-    const clear = el('button', { textContent: 'Done', onclick: () => done(i) });
+    const clear = el('button', { className: 'quiet', textContent: 'Done', onclick: () => done(i) });
     if (i.kind === 'text') {
       const l = linkIn(i.text);
       return el('div', { className: 'card' }, el('p', { className: 'text', textContent: i.text }), el('div', { className: 'row' },
@@ -155,7 +181,7 @@ function draw(items) {
     const u = base + 'get/' + i.id, photo = i.kind === 'photo';
     return el('div', { className: 'card' },
       photo ? el('img', { src: u + '?view=1', alt: i.name }) : i.kind === 'video' ? el('video', { src: u + '?view=1#t=0.1', controls: true, playsInline: true, preload: 'metadata' }) : null,
-      photo ? el('p', { textContent: 'Press and hold the picture, then tap "Save to Photos".' }) : el('p', { className: 'name', textContent: i.name }),
+      photo ? el('small', { textContent: 'Press and hold the picture, then tap "Save to Photos".' }) : el('p', { className: 'name', textContent: i.name }),
       photo ? null : el('small', { textContent: size(i.size) + (i.taken ? ', saved' : '') }),
       el('div', { className: 'row' }, el('a', { className: 'btn' + (photo ? '' : ' main'), textContent: photo ? 'Save to Files' : 'Save', href: u }), clear));
   }));
@@ -173,15 +199,15 @@ async function follow() {
 async function ask(signal) {
   try {
     const r = await fetch(base + 'state?v=' + v, { signal });
-    if (r.status === 403) { $('who').textContent = 'Not connected. Scan the code in Ferry on your PC again.'; v = ''; return }
+    if (r.status === 403) { who('Not connected. Scan the code in Ferry on your PC again.'); v = ''; return }
     const s = await r.json(), k = JSON.stringify(s.items);
     v = s.v;
-    $('who').textContent = 'Connected to ' + s.pc;
+    who('Connected to ' + s.pc, true);
     $('tGet').hidden = !s.clip;
     if (k !== last) { last = k; draw(s.items) }
     if (!host) { host = s.pc; tryName() }
     return true;
-  } catch { v = ''; if (!document.hidden) $('who').textContent = lost }
+  } catch { v = ''; if (!document.hidden) who(lost) }
 }
 
 // ----- text -----
@@ -205,25 +231,25 @@ const newOne = name => [['Open Shortcuts', `Tap the button to start a new shortc
 const share = ['Put it in the Share menu', 'Tap the <b>i</b> button and turn on <b>Show in Share Sheet</b>. Then tap Done.'];
 const wifi = ['Allow it once', 'The first time, your iPhone may ask to connect to devices on your network. Tap Allow.'];
 const G = [
-  { h: 'Send from the Share menu', d: 'Share a photo from any app straight to your PC', s: [...newOne('Send to PC'), share,
+  { h: 'Send from the Share menu', i: 'M12 15V4M8 7.5L12 4l4 3.5M7 11H6v9h12v-9h-1', d: 'Share a photo from any app straight to your PC', s: [...newOne('Send to PC'), share,
     ['Add a repeat', 'Search for the action <b>Repeat with Each</b> and add it. It should say "Shortcut Input".'],
     ['Add the sending part', 'Search for <b>Get Contents of URL</b> and drag it inside the repeat. Copy this address and paste it in the URL spot.', A('share')],
     ['Change two options', 'Tap the arrow on that action to open its options. Set Method to <b>POST</b>. Set Request Body to <b>Form</b>.'],
     ['Attach the photo', 'Tap Add new field and choose <b>File</b>. For Key, type <b>file</b>. For the value, choose <b>Repeat Item</b>.'],
     wifi, ['That\'s it', 'Open a photo, tap Share, and choose <b>Send to PC</b>.']] },
-  { h: 'Save photos automatically', d: 'Photos waiting on your PC save themselves when you get home', s: [...newOne('Get from PC'),
+  { h: 'Save photos automatically', i: 'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5', d: 'Photos waiting on your PC save themselves when you get home', s: [...newOne('Get from PC'),
     ['Ask how many are waiting', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('photos/count')],
     ['Add a repeat', 'Add the action <b>Repeat</b>. Press and hold its number, tap Select Variable, and pick <b>Contents of URL</b>.'],
     ['Get each photo', 'Inside the repeat, add another <b>Get Contents of URL</b> and paste in this address.', A('photos/next')],
     ['Save it', 'Under that, still inside the repeat, add <b>Save to Photo Album</b>. Then tap Done.'],
     ['Make it automatic', 'In Shortcuts, open the <b>Automation</b> tab, tap +, and choose <b>Wi-Fi</b>. Pick your home network, choose <b>Run Immediately</b>, and select <b>Get from PC</b>.'],
     wifi, ['That\'s it', 'It runs whenever your iPhone joins your Wi-Fi. You can also tap the shortcut any time.']] },
-  { h: 'Open a web page on your PC', d: 'Start reading here, finish there', s: [...newOne('Open on PC'), share,
+  { h: 'Open a web page on your PC', i: 'M13 4h7v7M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4', d: 'Start reading here, finish there', s: [...newOne('Open on PC'), share,
     ['Add the sending part', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('open')],
     ['Change two options', 'Open its options with the arrow. Set Method to <b>POST</b> and Request Body to <b>Form</b>.'],
     ['Attach the page', 'Tap Add new field and choose <b>Text</b>. For Key, type <b>url</b>. For the value, choose <b>Shortcut Input</b>.'],
     wifi, ['That\'s it', 'In Safari, tap Share and choose <b>Open on PC</b>.']] },
-  { h: 'Copy on PC, paste on iPhone', d: 'One tap brings over what you copied', s: [...newOne('Copy from PC'),
+  { h: 'Copy on PC, paste on iPhone', i: 'M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2', d: 'One tap brings over what you copied', s: [...newOne('Copy from PC'),
     ['Get the text', 'Add the action <b>Get Contents of URL</b> and paste in this address.', A('clip')],
     ['Copy it here', 'Add the action <b>Copy to Clipboard</b>. Then tap Done.'],
     wifi, ['That\'s it', 'Copy some text on your PC, run the shortcut, and paste. You can put it on your Home Screen or the Action button.']] }
@@ -232,6 +258,7 @@ let g = null, step = 0;
 function drawStep() {
   const s = g.s[step], x = s[2];
   $('gCount').textContent = `${g.h}, step ${step + 1} of ${g.s.length}`;
+  $('gBar').max = g.s.length; $('gBar').value = step + 1;
   const body = el('p'); body.innerHTML = s[1]; // fixed text from this page only
   const extra = !x ? null : x.open ? el('p', { className: 'copy' }, el('a', { className: 'btn main', textContent: 'Open Shortcuts', href: 'shortcuts://create-shortcut' }))
     : el('div', { className: 'copy' }, el('input', { value: addr + x.copy, readOnly: true, ariaLabel: 'Address', onfocus: e => e.target.select() }),
@@ -243,7 +270,7 @@ function drawStep() {
   $('guide').scrollTop = 0; $('gCount').focus();
 }
 const closeGuide = () => { $('guide').hidden = true; document.body.style.overflow = ''; document.querySelectorAll('body>.top,body>.body').forEach(n => n.inert = false) };
-$('guides').append(...G.map(x => el('button', { onclick: () => { g = x; step = 0; $('guide').hidden = false; document.body.style.overflow = 'hidden'; document.querySelectorAll('body>.top,body>.body').forEach(n => n.inert = true); drawStep() } }, x.h, el('small', { textContent: x.d }))));
+$('guides').append(...G.map(x => el('button', { onclick: () => { g = x; step = 0; $('guide').hidden = false; document.body.style.overflow = 'hidden'; document.querySelectorAll('body>.top,body>.body').forEach(n => n.inert = true); drawStep() } }, el('i', { innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${x.i}"/></svg>` }), el('span', {}, x.h, el('small', { textContent: x.d })))));
 $('gClose').onclick = closeGuide;
 $('gBack').onclick = () => { step--; drawStep() };
 $('gNext').onclick = () => { if (++step >= g.s.length) closeGuide(); else drawStep() };

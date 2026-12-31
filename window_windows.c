@@ -2,6 +2,7 @@
 // that Windows lends to other programs.
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
+#include <dwmapi.h>
 
 // call uses one of an object's functions, by its place in Microsoft's tables.
 // None here takes more than two values, and x64 ignores the ones it doesn't.
@@ -33,6 +34,8 @@ struct Window {
     const wchar_t *url;
     void *controller;
     HRESULT status;
+    BOOL black; // around a phone's screen
+    COLORREF color;
     Handler environment, control;
 };
 
@@ -62,6 +65,18 @@ static void fill(Window *w) {
     RECT all;
     GetClientRect(w->wnd, &all);
     if (w->controller) call(w->controller, CONTROLLER_PUT_BOUNDS, &all, NULL); // x64 passes a RECT by its address
+}
+
+// dress gives the title bar the color of the page below it (--base in pc.html).
+// Windows 10 only knows light and dark.
+static void dress(Window *w) {
+    DWORD light = 1, size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
+        RRF_RT_REG_DWORD, NULL, &light, &size);
+    BOOL dark = w->black || !light;
+    w->color = w->black ? RGB(0, 0, 0) : dark ? RGB(0x13, 0x15, 0x16) : RGB(0xf1, 0xf2, 0xf1);
+    DwmSetWindowAttribute(w->wnd, 20, &dark, sizeof(dark)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    DwmSetWindowAttribute(w->wnd, 35, &w->color, sizeof(w->color)); // DWMWA_CAPTION_COLOR
 }
 
 static HRESULT on_controller(Window *w, void *controller) {
@@ -99,6 +114,17 @@ static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETFOCUS:
         if (w->controller) call(w->controller, CONTROLLER_MOVE_FOCUS, NULL, NULL);
         return 0;
+    case WM_ERASEBKGND: {
+        RECT all;
+        HBRUSH brush = CreateSolidBrush(w->color);
+        GetClientRect(wnd, &all);
+        FillRect((HDC)wp, &all, brush);
+        DeleteObject(brush);
+        return 1;
+    }
+    case WM_SETTINGCHANGE:
+        if (lp && !lstrcmpW((const wchar_t *)lp, L"ImmersiveColorSet")) dress(w);
+        break;
     case WM_GETMINMAXINFO:
         ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ 240, 240 };
         return 0;
@@ -122,7 +148,7 @@ static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
 // ferry_window shows url until the window is closed. opened hears its handle.
 // The thread must be its own. A failure means that nothing could be shown.
 HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, const wchar_t *title, int width, int height,
-        HWND *opened) {
+        BOOL black, HWND *opened) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (FAILED(hr)) return hr;
     typedef HRESULT (STDAPICALLTYPE *Create)(const wchar_t *, const wchar_t *, void *, void *);
@@ -137,7 +163,7 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
     HINSTANCE self = GetModuleHandleW(NULL);
     WNDCLASSEXW class = {
         .cbSize = sizeof(class), .lpfnWndProc = on_message, .hInstance = self, .lpszClassName = L"FerryWindow",
-        .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .hbrBackground = CreateSolidBrush(RGB(0x10, 0x45, 0x54)),
+        .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
         .hIcon = LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0),
         .hIconSm = LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0),
     };
@@ -151,13 +177,14 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
     if (width > room.right - room.left) width = room.right - room.left;
     if (height > room.bottom - room.top) height = room.bottom - room.top;
     Window w = {
-        .url = url,
+        .url = url, .black = black,
         .environment = { handler_table, &environment_done, on_environment, &w },
         .control = { handler_table, &controller_done, on_controller, &w },
     };
     w.wnd = CreateWindowExW(0, class.lpszClassName, title, WS_OVERLAPPEDWINDOW, (room.left + room.right - width) / 2,
         (room.top + room.bottom - height) / 2, width, height, NULL, NULL, self, NULL);
     SetWindowLongPtrW(w.wnd, GWLP_USERDATA, (LONG_PTR)&w);
+    if (w.wnd) dress(&w);
     hr = w.wnd ? create(NULL, data, NULL, &w.environment) : E_FAIL;
     if (SUCCEEDED(hr)) {
         ShowWindow(w.wnd, SW_SHOWNORMAL);
