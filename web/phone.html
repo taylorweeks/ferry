@@ -144,22 +144,31 @@ async function post(path, data) {
 }
 
 // ----- sending -----
-function up(f, n, of) {
+function up(f, moved) {
   return new Promise((ok, no) => {
     const x = new XMLHttpRequest();
     x.open('POST', base + 'upload?name=' + encodeURIComponent(f.name));
-    x.upload.onprogress = e => $('bar').value = (n - 1 + e.loaded / (e.total || 1)) / of;
-    $('progText').textContent = of > 1 ? `Sending ${n} of ${of}` : 'Sending';
+    x.upload.onprogress = e => moved(e.loaded);
     x.onload = () => x.status === 200 ? ok() : no(new Error(x.responseText));
     x.onerror = () => no(new Error('The connection dropped. Keep this page open while things send.'));
     x.send(f);
   });
 }
+// Three at a time, so that the next one is on its way while the PC puts one down.
 async function send(e) {
   const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
   $('sendBtns').hidden = true; $('prog').hidden = false; $('bar').value = 0;
-  let done = 0, err;
-  for (const f of fs) { try { await up(f, done + 1, fs.length); done++ } catch (x) { err = x; break } }
+  const all = fs.reduce((n, f) => n + f.size, 0) || 1, moved = fs.map(() => 0);
+  let next = 0, done = 0, err;
+  const tell = () => { $('progText').textContent = fs.length > 1 ? `Sending ${Math.min(done + 1, fs.length)} of ${fs.length}` : 'Sending'; $('bar').value = moved.reduce((a, b) => a + b) / all };
+  const lane = async () => {
+    while (!err && next < fs.length) {
+      const n = next++;
+      try { await up(fs[n], b => { moved[n] = b; tell() }); moved[n] = fs[n].size; done++; tell() } catch (x) { err ||= x }
+    }
+  };
+  tell();
+  await Promise.all([lane(), lane(), lane()]);
   $('sendBtns').hidden = false; $('prog').hidden = true;
   msg(err ? `${done} of ${fs.length} sent. ${err.message}` : done === 1 ? 'Sent to your PC' : `All ${done} sent to your PC`);
 }
@@ -167,10 +176,19 @@ $('photos').onclick = () => $('fPhotos').click(); $('files').onclick = () => $('
 $('fPhotos').onchange = $('fFiles').onchange = send;
 
 // ----- collecting -----
+// fill shows a list in box. What was there already stays as it is, so pictures
+// don't load again and a video keeps playing.
+function fill(box, items, make) {
+  const had = box.shown || new Map(), has = box.shown = new Map();
+  for (const i of items) { const k = JSON.stringify(i); has.set(k, had.get(k) || make(i)); had.delete(k) }
+  for (const n of had.values()) n.remove();
+  let at = box.firstChild;
+  for (const n of has.values()) n === at ? at = at.nextSibling : box.insertBefore(n, at);
+}
 const done = i => post('done', { id: i.id });
 function draw(items) {
   $('wait').hidden = !items.length;
-  $('items').replaceChildren(...items.map(i => {
+  fill($('items'), items, i => {
     const clear = el('button', { className: 'quiet', textContent: 'Done', onclick: () => done(i) });
     if (i.kind === 'text') {
       const l = linkIn(i.text);
@@ -184,7 +202,7 @@ function draw(items) {
       photo ? el('small', { textContent: 'Press and hold the picture, then tap "Save to Photos".' }) : el('p', { className: 'name', textContent: i.name }),
       photo ? null : el('small', { textContent: size(i.size) + (i.taken ? ', saved' : '') }),
       el('div', { className: 'row' }, el('a', { className: 'btn' + (photo ? '' : ' main'), textContent: photo ? 'Save to Files' : 'Save', href: u }), clear));
-  }));
+  });
 }
 let v = '', asking = null;
 // Each request waits until something changes. It stops while the page is hidden.

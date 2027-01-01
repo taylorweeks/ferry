@@ -377,6 +377,11 @@ func (a *App) pcHandler() http.Handler {
 	lib := http.StripPrefix("/lib/", http.FileServerFS(sub))
 	on("GET /lib/", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Cache-Control", "private, max-age=600")
+		if strings.HasSuffix(r.URL.Path, ".wasm") { // packed, which makes Ferry.exe smaller
+			r.URL.Path += ".gz"
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Type", "application/wasm")
+		}
 		lib.ServeHTTP(w, r)
 		return nil
 	})

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.8"
+	version   = "3.9"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -130,9 +130,11 @@ func main() {
 			log.Print("add: ", err)
 		}
 	}
-	a.settle(from)
-	a.applySystemSettings()
-	go pruneThumbs()
+	go func() { // none of this should hold up the window
+		a.settle(from)
+		a.applySystemSettings()
+		pruneThumbs()
+	}()
 	go a.keepCurrent(again)
 	go a.receiveScreens(a.config().Screens)
 	go func() {
