@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -63,6 +64,9 @@ func TestTV(t *testing.T) {
 	if a.answerTV("1234") == nil {
 		t.Error("took a code with no TV waiting")
 	}
+	if a.showScreen(`\\.\DISPLAY9`) == nil || a.cfg.TVScreen != "" {
+		t.Error("took a screen that isn't there")
+	}
 	a.tv.run, a.tv.now = 7, tvStatus{Status: "connecting"}
 	a.tvEvent(6, tvEvent{Event: "on"})
 	if a.tv.now.Status != "connecting" {
@@ -77,6 +81,19 @@ func TestTV(t *testing.T) {
 	a.foundTV(airplay.TV{ID: "1", Name: "B"})
 	if len(a.tv.list) != 1 || a.tv.list[0].Name != "B" {
 		t.Error(a.tv.list)
+	}
+}
+
+// Codes and choices of a screen go to the second copy on one line each. A code
+// can be any password.
+func TestOrders(t *testing.T) {
+	a := testApp(t)
+	r, w := io.Pipe()
+	a.tv.in, a.tv.now = w, tvStatus{Status: "password"}
+	go a.answerTV(` {"screen":"x"} `)
+	var got tvOrder
+	if err := json.NewDecoder(r).Decode(&got); err != nil || got.Screen != nil || got.Code == nil || *got.Code != `{"screen":"x"}` {
+		t.Error(got, err)
 	}
 }
 
