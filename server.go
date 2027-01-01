@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"ferry/airplay"
+	"ferry/screens"
 )
 
 //go:embed web
@@ -449,12 +450,12 @@ func (a *App) pcState(w http.ResponseWriter, r *http.Request) error {
 		a.wait(r.Context(), v, most)
 	}
 	ips := addresses()
-	addr, screens := a.address(ips), displays()
+	addr, all, extra := a.address(ips), screens.List(), screens.Ready()
 	a.mu.Lock()
 	c := a.cfg
 	s := map[string]any{
 		"v": strconv.FormatUint(a.ver, 10), "version": version, "build": buildNumber(), "update": a.update, "out": copies(a.out, nil), "in": copies(a.in, nil),
-		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings, "name": pcName(), "screen": "", "displays": screens,
+		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings, "name": pcName(), "screen": "", "displays": all, "extraDriver": extra,
 		"tv": map[string]any{"list": append([]airplay.TV{}, a.tv.list...), "scanning": a.tv.scanning, "now": a.tv.now},
 	}
 	if a.phone.now != nil {
@@ -623,7 +624,13 @@ func (a *App) act(what, id, text, value string, on bool) error {
 	case "tvscreen":
 		return a.showScreen(value)
 	case "identify":
-		identify(displays())
+		identify(screens.List())
+	case "tvextend":
+		return a.extend(on)
+	case "extraremove":
+		return a.removeExtraDriver()
+	case "arrange":
+		return openExternal("ms-settings:display")
 	case "screenstop":
 		a.stopScreen()
 	case "tvforget":

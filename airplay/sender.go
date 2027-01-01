@@ -39,7 +39,7 @@ type Options struct {
 	Sound  bool   `json:"sound"`
 	Smooth bool   `json:"smooth"` // 60 pictures a second instead of 30, if the TV can
 	Card   bool   `json:"card"`   // use the graphics card
-	Screen string `json:"screen"` // Windows' name for it, or empty for the main one
+	Screen string `json:"screen"` // what Pick gets first
 	Again  bool   `json:"again"`  // pair again, because the TV was reset
 }
 
@@ -55,15 +55,21 @@ const (
 	ErrSetup       Reason = "setup"
 	ErrCapture     Reason = "capture"
 	ErrLost        Reason = "lost"
+	ErrScreen      Reason = "screen" // no screen of its own for the TV
 )
 
 // Ask gets a code from the person. kind is "pin" for a number the TV is
 // showing now, or "password" for one set in the TV's settings.
 type Ask func(kind string) (string, error)
 
+// Pick finds a screen that the person chose. It returns Windows' name for it,
+// or nothing for the main one.
+type Pick func(screen string) (string, error)
+
 type sender struct {
 	opt     Options
 	ask     Ask
+	pick    Pick
 	screens <-chan string
 	client  *core.AirPlayClient
 	info    *core.ReceiverInfo
@@ -200,17 +206,17 @@ func (s *sender) pair(ctx context.Context) error {
 }
 
 // Send shows the screen on a TV until ctx ends or the connection fails.
-// screens switches to another screen.
+// screens has what the person chooses later.
 // connected runs with the TV's own name, and may run again.
 // started runs once the picture is on its way; sound says if audio is too.
-func Send(ctx context.Context, opt Options, ask Ask, screens <-chan string, connected func(name string), started func(sound bool)) error {
+func Send(ctx context.Context, opt Options, ask Ask, pick Pick, screens <-chan string, connected func(name string), started func(sound bool)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	store, err := core.NewCredentialStore(opt.Creds)
 	if err != nil {
 		return fail(ErrSetup, fmt.Errorf("read saved pairings: %w", err))
 	}
-	s := &sender{opt: opt, ask: ask, screens: screens, store: store}
+	s := &sender{opt: opt, ask: ask, pick: pick, screens: screens, store: store}
 	defer func() {
 		if s.client != nil {
 			_ = s.client.Close()
@@ -252,7 +258,11 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			if !s.opt.Smooth {
 				fps = 30
 			}
-			if video, err = core.StartVideo(ctx, s.opt.Screen, w, h, fps, s.opt.Card); err != nil {
+			screen, err := s.pick(s.opt.Screen)
+			if err != nil {
+				return fail(ErrScreen, err)
+			}
+			if video, err = core.StartVideo(ctx, screen, w, h, fps, s.opt.Card); err != nil {
 				return fail(ErrCapture, err)
 			}
 			return nil
@@ -268,7 +278,7 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 		session, err = setup()
 	}
 	if err != nil {
-		if errors.Is(err, ErrCapture) {
+		if errors.Is(err, ErrCapture) || errors.Is(err, ErrScreen) {
 			return err
 		}
 		return fail(ErrSetup, err)
@@ -280,7 +290,11 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			case <-ctx.Done():
 				return
 			case screen := <-s.screens:
-				video.Show(screen)
+				if name, err := s.pick(screen); err != nil {
+					log.Print("change the screen: ", err)
+				} else {
+					video.Show(name)
+				}
 			}
 		}
 	}()

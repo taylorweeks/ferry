@@ -14,10 +14,12 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"ferry/screens"
 )
 
 const (
-	version   = "3.10"
+	version   = "3.11"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -56,6 +58,12 @@ func main() {
 		switch os.Args[1] {
 		case "--airplay":
 			tvMain()
+			return
+		case addDriver:
+			changeDriver(screens.InstallDriver)
+			return
+		case removeDriver:
+			changeDriver(screens.UninstallDriver)
 			return
 		case "--check": // a new version shows that it starts here
 			return
@@ -131,6 +139,7 @@ func main() {
 		}
 	}
 	go func() { // none of this should hold up the window
+		dropScreen() // left over if this PC lost its power, for example
 		a.settle(from)
 		a.applySystemSettings()
 		pruneThumbs()

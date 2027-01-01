@@ -26,6 +26,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"ferry/screens"
 )
 
 // Microsoft's own file for finding WebView2 on this PC.
@@ -120,7 +122,7 @@ func (w *ownWindow) run(url, title string, width, height, black int) error {
 }
 
 // identify shows each screen's number on it for a moment.
-func identify(list []display) {
+func identify(list []screens.Screen) {
 	for i, d := range list {
 		go func() {
 			runtime.LockOSThread() // for good: the window belongs to this thread

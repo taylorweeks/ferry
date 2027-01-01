@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"ferry/airplay"
+	"ferry/screens"
 )
 
 // Showing the screen on a TV runs in a second copy of Ferry.exe, so trouble
@@ -70,6 +72,7 @@ var tvErrors = map[airplay.Reason]string{
 	airplay.ErrSetup:       `The TV turned down the connection. On the TV, open Settings, then "AirPlay and HomeKit", and check that AirPlay is on.`,
 	airplay.ErrCapture:     `Windows couldn't record the screen. If this is an "N" edition of Windows, add the Media Feature Pack in Windows Settings.`,
 	airplay.ErrLost:        "The connection to the TV dropped.",
+	airplay.ErrScreen:      `Windows couldn't add a screen for the TV. Choose "Duplicate" under "Multiple displays", or restart this PC and try again.`,
 }
 
 const tvCrash = `Showing the screen stopped unexpectedly. Details are in airplay.log, in %APPDATA%\Ferry.`
@@ -168,7 +171,7 @@ func (a *App) startTV(id, address string, again bool) error {
 	run, done := a.tv.run, make(chan struct{})
 	a.tv.in, a.tv.done, a.tv.proc, a.tv.now = in, done, cmd.Process, tvStatus{Status: "connecting", TV: t}
 	a.changedLocked()
-	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Card: c.TVCard, Screen: c.TVScreen, Again: again})
+	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Card: c.TVCard, Screen: c.forTV(), Again: again})
 	go func() {
 		defer close(done)
 		in.Write(append(b, '\n'))
@@ -187,6 +190,7 @@ func (a *App) startTV(id, address string, again bool) error {
 		if err != nil {
 			log.Print("airplay: ", err)
 		}
+		dropScreen() // in case it couldn't do that itself
 		if noPicture || c.TVCard && err != nil {
 			a.withoutCard(run, t, again)
 		} else {
@@ -262,13 +266,39 @@ func (a *App) answerTV(code string) error {
 	return json.NewEncoder(a.tv.in).Encode(tvOrder{Code: &code})
 }
 
+// ownScreen stands for a screen that only the TV has, in place of a name.
+const ownScreen = "+"
+
+// forTV is the screen to show. It's empty for the main one.
+func (s Settings) forTV() string {
+	if s.TVExtend {
+		return ownScreen
+	}
+	return s.TVScreen
+}
+
 // showScreen chooses which of this PC's screens goes to the TV, also while one
 // is there already.
 func (a *App) showScreen(id string) error {
-	if !slices.ContainsFunc(displays(), func(d display) bool { return d.ID == id }) {
+	if !slices.ContainsFunc(screens.List(), func(s screens.Screen) bool { return s.ID == id && !s.Extra }) {
 		return errors.New("That screen isn't connected any more.")
 	}
-	if err := a.setConfig(func(c *Config) { c.TVScreen = id }); err != nil {
+	return a.setScreens(func(c *Config) { c.TVScreen, c.TVExtend = id, false })
+}
+
+// extend gives the TV a screen of its own, or goes back to copying one. The
+// first time, Windows has to let Ferry add a driver for that.
+func (a *App) extend(on bool) error {
+	if on && !screens.Ready() {
+		if err := asAdministrator(addDriver); err != nil {
+			return err
+		}
+	}
+	return a.setScreens(func(c *Config) { c.TVExtend = on })
+}
+
+func (a *App) setScreens(change func(*Config)) error {
+	if err := a.setConfig(change); err != nil {
 		return err
 	}
 	a.mu.Lock()
@@ -276,7 +306,34 @@ func (a *App) showScreen(id string) error {
 	if a.tv.in == nil {
 		return nil
 	}
-	return json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &id})
+	screen := a.cfg.forTV()
+	return json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &screen})
+}
+
+func (a *App) removeExtraDriver() error {
+	a.tvTurn.Lock()
+	defer a.tvTurn.Unlock()
+	if a.config().TVExtend {
+		a.stopTV()
+		if err := a.setConfig(func(c *Config) { c.TVExtend = false }); err != nil {
+			return err
+		}
+	}
+	defer a.changed()
+	return asAdministrator(removeDriver)
+}
+
+// What Ferry is started with as an administrator.
+const (
+	addDriver    = "--add-screen-driver"
+	removeDriver = "--remove-screen-driver"
+)
+
+func changeDriver(f func() error) {
+	if err := f(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
 
 // stopTV ends the connection and waits for the TV to be told.
@@ -308,6 +365,12 @@ func (a *App) tvBusy() bool {
 	return a.tv.proc != nil
 }
 
+func dropScreen() {
+	if err := screens.Remove(); err != nil {
+		log.Print(err)
+	}
+}
+
 // tvMain is the second copy of Ferry. It ends when its input closes, which
 // also happens if the main copy goes away.
 func tvMain() {
@@ -322,7 +385,7 @@ func tvMain() {
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	answers, screens := make(chan string), make(chan string, 1)
+	answers, chosen := make(chan string), make(chan string, 1)
 	go func() {
 		defer cancel()
 		for {
@@ -333,10 +396,10 @@ func tvMain() {
 			}
 			if order.Screen != nil {
 				select { // only the latest choice matters
-				case <-screens:
+				case <-chosen:
 				default:
 				}
-				screens <- *order.Screen
+				chosen <- *order.Screen
 			}
 			if order.Code != nil {
 				select {
@@ -356,7 +419,18 @@ func tvMain() {
 			return "", ctx.Err()
 		}
 	}
-	err = sendToTV(ctx, opt, ask, screens, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
+	// The TV's own screen is only there while it's shown.
+	drop := time.AfterFunc(time.Hour, dropScreen)
+	pick := func(screen string) (string, error) {
+		drop.Stop()
+		if screen == ownScreen {
+			return screens.Add()
+		}
+		drop.Reset(time.Second) // once the other one is shown
+		return screen, nil
+	}
+	defer dropScreen()
+	err = sendToTV(ctx, opt, ask, pick, chosen, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
 		keepAwake()
 		tell(tvEvent{Event: "on", Sound: sound})
 	})

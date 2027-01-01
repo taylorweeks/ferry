@@ -8,8 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -46,8 +44,6 @@ var (
 	pAppendMenu       = user32.NewProc("AppendMenuW")
 	pTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
 	pDestroyMenu      = user32.NewProc("DestroyMenu")
-	pEnumDevices      = user32.NewProc("EnumDisplayDevicesW")
-	pDisplaySettings  = user32.NewProc("EnumDisplaySettingsW")
 	pGetCursorPos     = user32.NewProc("GetCursorPos")
 	pSetForeground    = user32.NewProc("SetForegroundWindow")
 	pGlobalAlloc      = kernel32.NewProc("GlobalAlloc")
@@ -58,6 +54,7 @@ var (
 	pThreadState      = kernel32.NewProc("SetThreadExecutionState")
 	pSetProcessInfo   = kernel32.NewProc("SetProcessInformation")
 	pNotifyIcon       = shell32.NewProc("Shell_NotifyIconW")
+	pShellExecute     = shell32.NewProc("ShellExecuteExW")
 	pBrowseForFolder  = shell32.NewProc("SHBrowseForFolderW")
 	pPathFromIDList   = shell32.NewProc("SHGetPathFromIDListW")
 	pOleInitialize    = ole32.NewProc("OleInitialize")
@@ -79,55 +76,42 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
-// displays lists the screens in the order that Windows numbers them.
-func displays() []display {
-	type device struct {
-		size        uint32
-		name        [32]uint16
-		description [128]uint16
-		state       uint32
-		id, key     [128]uint16
+// asAdministrator runs Ferry once more with more rights, after Windows has
+// asked the person, and waits for it.
+func asAdministrator(order string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
 	}
-	type mode struct { // DEVMODEW, as it is for screens
-		name                 [32]uint16
-		version, driver      uint16
-		size, extra          uint16
-		fields               uint32
-		x, y                 int32
-		turned, fixed        uint32
-		color, duplex        int16
-		resolution, trueType int16
-		collate              int16
-		form                 [32]uint16
-		perInch              uint16
-		bits, width, height  uint32
-		flags, frequency     uint32
-		_                    [8]uint32
-	}
-	list := []display{}
-	for i := uintptr(0); ; i++ {
-		d := device{}
-		d.size = uint32(unsafe.Sizeof(d))
-		if r, _, _ := pEnumDevices.Call(0, i, uintptr(unsafe.Pointer(&d)), 0); r == 0 {
-			break
+	info := struct { // SHELLEXECUTEINFOW
+		size, mask                   uint32
+		wnd                          windows.HWND
+		verb, file, params, dir      *uint16
+		show                         int32
+		instance, idList, class, key uintptr
+		hotKey                       uint32
+		icon                         uintptr
+		process                      windows.Handle
+	}{mask: 0x40, wnd: windows.GetForegroundWindow(), verb: u16("runas"), file: u16(exe), params: u16(order)} // 0x40 keeps process
+	info.size = uint32(unsafe.Sizeof(info))
+	if r, _, err := pShellExecute.Call(uintptr(unsafe.Pointer(&info))); r == 0 {
+		if errors.Is(err, windows.ERROR_CANCELLED) {
+			return errors.New("Ferry needs that permission once to add a screen for the TV.")
 		}
-		const attached, primary, current = 1, 4, 0xffffffff
-		m := mode{}
-		m.size = uint16(unsafe.Sizeof(m))
-		if d.state&attached == 0 {
-			continue
-		}
-		if r, _, _ := pDisplaySettings.Call(uintptr(unsafe.Pointer(&d.name)), current, uintptr(unsafe.Pointer(&m))); r == 0 {
-			continue
-		}
-		list = append(list, display{ID: windows.UTF16ToString(d.name[:]), X: m.x, Y: m.y, W: m.width, H: m.height, Main: d.state&primary != 0})
+		return err
 	}
-	number := func(d display) int {
-		n, _ := strconv.Atoi(strings.TrimPrefix(d.ID, `\\.\DISPLAY`))
-		return n
+	defer windows.CloseHandle(info.process)
+	if _, err := windows.WaitForSingleObject(info.process, 2*60*1000); err != nil {
+		return err
 	}
-	slices.SortFunc(list, func(a, b display) int { return number(a) - number(b) })
-	return list
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.process, &code); err != nil {
+		return err
+	}
+	if code != 0 {
+		return errors.New("Windows couldn't finish that. Restart this PC and try again.")
+	}
+	return nil
 }
 
 // keepAwake stops the PC and its screen from sleeping while this copy runs.

@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"ferry/screens"
 )
 
 // The first time Ferry is opened from a download, it puts itself with this
@@ -173,6 +175,11 @@ func uninstall() {
 	}
 	for _, name := range []string{"rightMenu", "startup", "startMenu"} {
 		setSystem(name, false)
+	}
+	if screens.Ready() {
+		if err := asAdministrator(removeDriver); err != nil {
+			log.Print(err)
+		}
 	}
 	os.Remove(desktopLink())
 	registry.DeleteKey(registry.CURRENT_USER, listed)

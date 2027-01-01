@@ -58,6 +58,8 @@ type Receiver struct {
 	Sound   func(samples []int16) // 44.1 kHz stereo, only valid during the call
 	End     func()
 
+	deaf bool // takes any sound and ignores it, to be a TV in tests
+
 	mu      sync.Mutex
 	current *phoneCall
 }

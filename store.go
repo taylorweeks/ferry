@@ -45,6 +45,7 @@ type Settings struct {
 	TVSmooth  bool   `json:"tvSmooth"`
 	TVCard    bool   `json:"tvCard"`
 	TVScreen  string `json:"tvScreen"` // Windows' name of the screen to show, or empty for the main one
+	TVExtend  bool   `json:"tvExtend"` // give the TV a screen of its own instead
 	Screens   bool   `json:"screens"`  // iPhones can show their screen here
 }
 
@@ -96,16 +97,6 @@ func oldFolder() string { return filepath.Join(downloadsDir(), "Ferry") }
 func saveConfig(c Config) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
 	return keep.File(filepath.Join(dataDir(), "config.json"), b)
-}
-
-// display is one of this PC's screens, in the pixels of the whole desktop.
-type display struct {
-	ID   string `json:"id"`
-	X    int32  `json:"x"`
-	Y    int32  `json:"y"`
-	W    uint32 `json:"w"`
-	H    uint32 `json:"h"`
-	Main bool   `json:"main"`
 }
 
 // Item is one file or piece of text that crossed, or is waiting to.

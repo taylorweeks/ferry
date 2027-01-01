@@ -64,7 +64,7 @@ func TestTV(t *testing.T) {
 	if a.answerTV("1234") == nil {
 		t.Error("took a code with no TV waiting")
 	}
-	if a.showScreen(`\\.\DISPLAY9`) == nil || a.cfg.TVScreen != "" {
+	if a.showScreen(`\\.\DISPLAY9`) == nil || a.extend(true) == nil || a.cfg.forTV() != "" {
 		t.Error("took a screen that isn't there")
 	}
 	a.tv.run, a.tv.now = 7, tvStatus{Status: "connecting"}
