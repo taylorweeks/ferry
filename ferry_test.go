@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"image"
 	"image/jpeg"
 	"io"
@@ -158,6 +159,19 @@ func TestThumb(t *testing.T) {
 func FuzzOrientation(f *testing.F) {
 	f.Add([]byte("\xff\xd8\xff\xe1\x00\x22Exif\x00\x00II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) { jpegOrientation(bufio.NewReader(bytes.NewReader(b))) })
+}
+
+// The photo converter is stored packed, so the window has to be told.
+func TestPackedConverter(t *testing.T) {
+	a := testApp(t)
+	w := do(a.pcHandler(), "GET", "/lib/libheif.wasm", "", "127.0.0.1:1", "Host", "127.0.0.1:"+pcPort, "X-Ferry-Key", a.cfg.PCKey)
+	r, err := gzip.NewReader(w.Body)
+	if err != nil || w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatal(w.Code, w.Header(), err)
+	}
+	if b, err := io.ReadAll(r); err != nil || !bytes.HasPrefix(b, []byte("\x00asm")) {
+		t.Error(len(b), err)
+	}
 }
 
 func TestSafeName(t *testing.T) {

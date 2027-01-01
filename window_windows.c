@@ -19,8 +19,6 @@ enum {
     SETTINGS_PUT_STATUS_BAR = 10, SETTINGS_PUT_DEV_TOOLS = 12,
 };
 
-#include <stdio.h>
-static void stage(const char *what) { FILETIME c, x; ULARGE_INTEGER a, b; GetProcessTimes(GetCurrentProcess(), &c, &x, &x, &x); GetSystemTimePreciseAsFileTime(&x); a.LowPart = c.dwLowDateTime; a.HighPart = c.dwHighDateTime; b.LowPart = x.dwLowDateTime; b.HighPart = x.dwHighDateTime; fprintf(stderr, "%s %llu ", what, (b.QuadPart - a.QuadPart) / 10000); fflush(stderr); } // TEMP
 typedef struct Window Window;
 
 // Handler is called by WebView2 when something it was asked for is ready.
@@ -82,7 +80,6 @@ static void dress(Window *w) {
 }
 
 static HRESULT on_controller(Window *w, void *controller) {
-    stage("controller");
     void *view = NULL, *settings = NULL;
     call(controller, ADD_REF, NULL, NULL);
     w->controller = controller;
@@ -101,7 +98,6 @@ static HRESULT on_controller(Window *w, void *controller) {
 }
 
 static HRESULT on_environment(Window *w, void *environment) {
-    stage("environment");
     return call(environment, ENVIRONMENT_CREATE_CONTROLLER, w->wnd, &w->control);
 }
 
@@ -151,8 +147,6 @@ static LRESULT CALLBACK on_message(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ferry_window shows url until the window is closed. opened hears its handle.
 // The thread must be its own. A failure means that nothing could be shown.
-void ferry_stage(const char *what) { stage(what); }
-
 HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, const wchar_t *title, int width, int height,
         BOOL black, HWND *opened) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -191,7 +185,6 @@ HRESULT ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *
         (room.top + room.bottom - height) / 2, width, height, NULL, NULL, self, NULL);
     SetWindowLongPtrW(w.wnd, GWLP_USERDATA, (LONG_PTR)&w);
     if (w.wnd) dress(&w);
-    stage("window");
     hr = w.wnd ? create(NULL, data, NULL, &w.environment) : E_FAIL;
     if (SUCCEEDED(hr)) {
         ShowWindow(w.wnd, SW_SHOWNORMAL);
