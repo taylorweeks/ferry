@@ -42,7 +42,8 @@ type ScreenPart struct {
 	// Settings means that Data is a decoder's configuration (avcC) and not a
 	// picture. It comes first, and again when the phone is turned.
 	Settings      bool
-	Width, Height int // with Settings
+	Width, Height int           // with Settings
+	At            time.Duration // when the phone drew it, by its own clock
 	Data          []byte
 }
 

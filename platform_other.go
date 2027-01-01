@@ -57,4 +57,5 @@ func moveIn(Config, []string) bool { return false }
 
 var trayClosed = make(chan struct{})
 
-func keepAwake() {}
+func keepAwake()    {}
+func dontThrottle() {}

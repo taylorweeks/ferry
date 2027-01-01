@@ -266,6 +266,8 @@ func (c *phoneCall) watch(conn net.Conn, open cipher.Stream) error {
 		switch head[4] {
 		case 0:
 			open.XORKeyStream(data, data)
+			at := binary.LittleEndian.Uint64(head[8:])
+			part.At = time.Duration(at>>32)*time.Second + time.Duration(at&0xffffffff*uint64(time.Second)>>32)
 		case 1:
 			if size < 8 || data[0] != 1 {
 				return errors.New("not H.264")

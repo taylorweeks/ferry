@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -134,6 +135,7 @@ func (a *App) setScreen(s *phoneScreen) {
 func (a *App) screenBegins(phone string, hangUp func()) {
 	s := &phoneScreen{name: phone, hangUp: hangUp, parts: make(chan airplay.ScreenPart, 600), over: make(chan struct{})}
 	a.setScreen(s)
+	dontThrottle()
 	go openScreen(pcURL("/screen?k="+a.config().PCKey), phone)
 	time.AfterFunc(30*time.Second, func() {
 		a.mu.Lock()
@@ -186,8 +188,8 @@ func (a *App) stopScreen() {
 }
 
 // screenData streams the picture to the window. Each part has a byte that is 1
-// for settings, its size in four bytes, and for settings also the width and
-// height in two bytes each.
+// for settings, its size in four bytes, and when the phone drew it, in
+// microseconds as a float.
 func (a *App) screenData(w http.ResponseWriter, r *http.Request) error {
 	a.mu.Lock()
 	s := a.phone.now
@@ -207,14 +209,13 @@ func (a *App) screenData(w http.ResponseWriter, r *http.Request) error {
 		case <-s.over:
 			return nil
 		case p := <-s.parts:
-			head := make([]byte, 5, 9)
+			head := make([]byte, 13)
 			if p.Settings {
 				shapeScreen(p.Width, p.Height) // the window may be newer than the picture
 				head[0] = 1
-				head = binary.BigEndian.AppendUint16(head, uint16(p.Width))
-				head = binary.BigEndian.AppendUint16(head, uint16(p.Height))
 			}
-			binary.BigEndian.PutUint32(head[1:], uint32(len(head)-5+len(p.Data)))
+			binary.BigEndian.PutUint32(head[1:], uint32(len(p.Data)))
+			binary.BigEndian.PutUint64(head[5:], math.Float64bits(float64(p.At.Microseconds())))
 			w.Write(head)
 			if _, err := w.Write(p.Data); err != nil {
 				return nil

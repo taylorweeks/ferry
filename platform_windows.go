@@ -52,6 +52,7 @@ var (
 	pGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
 	pGlobalSize       = kernel32.NewProc("GlobalSize")
 	pThreadState      = kernel32.NewProc("SetThreadExecutionState")
+	pSetProcessInfo   = kernel32.NewProc("SetProcessInformation")
 	pNotifyIcon       = shell32.NewProc("Shell_NotifyIconW")
 	pBrowseForFolder  = shell32.NewProc("SHBrowseForFolderW")
 	pPathFromIDList   = shell32.NewProc("SHGetPathFromIDListW")
@@ -79,8 +80,28 @@ func keepAwake() {
 	go func() {
 		runtime.LockOSThread() // the setting belongs to this thread
 		pThreadState.Call(0x80000000 | 1 | 2)
+		pSetProcessInfo = kernel32.NewProc("SetProcessInformation")
 		select {}
 	}()
+}
+
+// dontThrottle stops Windows 11 from slowing this copy down, and its timers,
+// when it has no window in sight. It also goes ahead of ordinary programs.
+func dontThrottle() {
+	self := windows.CurrentProcess()
+	if err := windows.SetPriorityClass(self, windows.ABOVE_NORMAL_PRIORITY_CLASS); err != nil {
+		log.Print("priority: ", err)
+	}
+	const powerThrottling, version, speed, timers = 4, 1, 1, 4
+	state := struct{ version, control, state uint32 }{version, speed | timers, 0}
+	set := func() bool {
+		r, _, _ := pSetProcessInfo.Call(uintptr(self), powerThrottling, uintptr(unsafe.Pointer(&state)), unsafe.Sizeof(state))
+		return r != 0
+	}
+	if !set() { // Windows 10 doesn't know about the timers
+		state.control = speed
+		set()
+	}
 }
 
 // ---------- opening things ----------

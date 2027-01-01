@@ -290,6 +290,7 @@ func (a *App) tvBusy() bool {
 // also happens if the main copy goes away.
 func tvMain() {
 	log.SetOutput(os.Stderr)
+	dontThrottle()
 	out := json.NewEncoder(os.Stdout)
 	tell := func(e tvEvent) { _ = out.Encode(e) }
 	in := bufio.NewReader(os.Stdin)
