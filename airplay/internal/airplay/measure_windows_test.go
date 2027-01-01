@@ -3,16 +3,19 @@ package airplay
 import (
 	"context"
 	"os"
+	"runtime"
 	"slices"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // animate keeps part of the screen moving, like a video does.
 func animate(ctx context.Context) {
+	runtime.LockOSThread() // the screen's DC goes with its thread
 	user, gdi := windows.NewLazySystemDLL("user32.dll"), windows.NewLazySystemDLL("gdi32.dll")
 	dc, _, _ := user.NewProc("GetDC").Call(0)
 	blit := gdi.NewProc("PatBlt")
@@ -89,6 +92,51 @@ func TestMeasure(t *testing.T) {
 				fps, card, float64(len(ages))/took.Seconds(), at(ages, .5), at(ages, .95), at(ages, 1), at(gaps, .05), at(gaps, .5), at(gaps, .95),
 				float64(bytes)*8/took.Seconds()/1e6, 100*(cpuTime()-cpu).Seconds()/took.Seconds())
 			v.Stop()
+		}
+	}
+}
+
+// TestProbe says which parts of reading the screen with a graphics card work here.
+func TestProbe(t *testing.T) {
+	if os.Getenv("MEASURE") == "" {
+		t.Skip("no MEASURE")
+	}
+	call := func(o uintptr, place int, args ...uintptr) uint32 {
+		table := *(*uintptr)(unsafe.Pointer(o))
+		f := *(*uintptr)(unsafe.Pointer(table + uintptr(place)*8))
+		r, _, _ := syscall.SyscallN(f, append([]uintptr{o}, args...)...)
+		return uint32(r)
+	}
+	id := func(s string) uintptr { g, _ := windows.GUIDFromString(s); return uintptr(unsafe.Pointer(&g)) }
+	var factory uintptr
+	windows.NewLazySystemDLL("dxgi.dll").NewProc("CreateDXGIFactory1").Call(id("{770aae78-f26f-4dba-a829-253c83d1b387}"), uintptr(unsafe.Pointer(&factory)))
+	create := windows.NewLazySystemDLL("d3d11.dll").NewProc("D3D11CreateDevice")
+	for a := uintptr(0); ; a++ {
+		var adapter uintptr
+		if call(factory, 12, a, uintptr(unsafe.Pointer(&adapter))) != 0 {
+			break
+		}
+		var desc [312]byte
+		call(adapter, 10, uintptr(unsafe.Pointer(&desc)))
+		name := windows.UTF16ToString((*[128]uint16)(unsafe.Pointer(&desc))[:])
+		for _, flags := range []uintptr{0x20, 0x820} {
+			var device, context uintptr
+			r, _, _ := create.Call(adapter, 0, 0, flags, 0, 0, 7, uintptr(unsafe.Pointer(&device)), 0, uintptr(unsafe.Pointer(&context)))
+			t.Logf("%s: device with flags %x: %08x", name, flags, uint32(r))
+			if device == 0 {
+				continue
+			}
+			var video uintptr
+			t.Logf("  video device: %08x", call(device, 0, id("{10ec4d5b-975a-4689-b9e4-d0aac30fe333}"), uintptr(unsafe.Pointer(&video))))
+			for o := uintptr(0); ; o++ {
+				var output, output1, copied uintptr
+				if r := call(adapter, 7, o, uintptr(unsafe.Pointer(&output))); r != 0 {
+					t.Logf("  output %d: %08x", o, r)
+					break
+				}
+				call(output, 0, id("{00cddea8-939b-4b83-a340-a685226666cc}"), uintptr(unsafe.Pointer(&output1)))
+				t.Logf("  copy output %d: %08x", o, call(output1, 22, device, uintptr(unsafe.Pointer(&copied))))
+			}
 		}
 	}
 }
