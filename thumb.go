@@ -17,12 +17,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
 const thumbSide = 320 // the shorter side, in pixels
 
-var thumbSlots = make(chan struct{}, 2) // big photos take memory, so a few at a time
+var thumbSlots = make(chan struct{}, min(4, max(2, runtime.NumCPU()/2))) // big photos take memory, so a few at a time
 
 func thumbDir() string { return filepath.Join(dataDir(), "thumbs") }
 
@@ -101,7 +102,7 @@ func shrink(src image.Image, turn int) image.Image {
 	x0, y0 := b.Min.X+(w-short)/2, b.Min.Y+(h-short)/2
 	step := float64(short) / float64(side)
 	n := min(4, max(1, int(step+0.5)))
-	at := pixelReader(src)
+	at, rgb := pixelReader(src)
 	dst := image.NewRGBA(image.Rect(0, 0, side, side))
 	for y := range side {
 		for x := range side {
@@ -115,26 +116,30 @@ func shrink(src image.Image, turn int) image.Image {
 				}
 			}
 			k := uint32(n * n)
+			p, q, s := rgb(uint8(r/k), uint8(g/k), uint8(bl/k))
 			dx, dy := turned(x, y, side-1, turn)
 			o := dst.PixOffset(dx, dy)
-			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = uint8(r/k), uint8(g/k), uint8(bl/k), 255
+			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = p, q, s, 255
 		}
 	}
 	return dst
 }
 
-func pixelReader(m image.Image) func(x, y int) (r, g, b uint8) {
+// pixelReader returns how to read a pixel, and how to turn that into red, green
+// and blue. Averages can be made in between, which saves most of the work.
+func pixelReader(m image.Image) (at func(x, y int) (a, b, c uint8), rgb func(a, b, c uint8) (uint8, uint8, uint8)) {
 	if p, ok := m.(*image.YCbCr); ok { // nearly every photo
 		return func(x, y int) (uint8, uint8, uint8) {
 			i, j := p.YOffset(x, y), p.COffset(x, y)
-			return color.YCbCrToRGB(p.Y[i], p.Cb[j], p.Cr[j])
-		}
+			return p.Y[i], p.Cb[j], p.Cr[j]
+		}, color.YCbCrToRGB
 	}
+	same := func(r, g, b uint8) (uint8, uint8, uint8) { return r, g, b }
 	return func(x, y int) (uint8, uint8, uint8) {
 		r, g, b, a := m.At(x, y).RGBA()
 		w := 0xffff - a // clear areas become white
 		return uint8((r + w) >> 8), uint8((g + w) >> 8), uint8((b + w) >> 8)
-	}
+	}, same
 }
 
 // turned maps a pixel of a square picture through its EXIF orientation.

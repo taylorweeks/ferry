@@ -350,6 +350,15 @@ dialog>p,.empty p,#hint{text-wrap:balance}
 const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q);
 const el = (t, p = {}, ...k) => { const n = Object.assign(document.createElement(t), p); n.append(...k.filter(x => x != null)); return n };
 let S = null, view = '', toastT, was = {}, scanT;
+// fill shows a list in box. What was there already stays as it is, so pictures
+// don't load again and a video keeps playing.
+function fill(box, items, make) {
+  const had = box.shown || new Map(), has = box.shown = new Map();
+  for (const i of items) { const k = JSON.stringify(i); has.set(k, had.get(k) || make(i)); had.delete(k) }
+  for (const n of had.values()) n.remove();
+  let at = box.firstChild;
+  for (const n of has.values()) n === at ? at = at.nextSibling : box.insertBefore(n, at);
+}
 const changed = (k, v) => { v = JSON.stringify(v); if (was[k] === v) return false; was[k] = v; return true };
 
 const toast = m => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 5000) };
@@ -403,17 +412,17 @@ function drawOut() {
   $('queue').hidden = !o.length;
   $('clear').hidden = !o.some(i => i.taken);
   $('hint').textContent = o.some(i => !i.taken) ? 'Open the Ferry page on your iPhone to get these.' : 'Your iPhone has everything.';
-  $('out').replaceChildren(...o.map(i => el('li', { className: 'row' },
+  fill($('out'), o, i => el('li', { className: 'row' },
     i.kind === 'text' ? el('span', { className: 'pic', textContent: 'Text' }) : shows(i.name) ? el('img', { className: 'pic', src: '/thumb/' + i.id, alt: '' }) : el('span', { className: 'pic', textContent: ext(i.name) }),
     el('span', { className: 'grow' }, el('span', { className: 'name', textContent: i.kind === 'text' ? i.text : i.name }), el('small', { textContent: i.taken ? 'Received' : 'Waiting' })),
-    ib('x', i.taken ? 'Clear' : 'Cancel', () => act('remove', { id: i.id })))));
+    ib('x', i.taken ? 'Clear' : 'Cancel', () => act('remove', { id: i.id }))));
 }
 
 // ----- receiving -----
 function drawIn() {
   $('none').hidden = S.in.length > 0;
   const under = (name, about, ...b) => el('div', { className: 'under' }, el('span', { className: 'grow' }, el('span', { className: 'name', textContent: name, title: name }), el('small', { className: 'name', textContent: about })), ...b);
-  $('in').replaceChildren(...S.in.map(i => {
+  fill($('in'), S.in, i => {
     if (i.kind === 'text') {
       const link = /https?:\/\//.test(i.text), f = () => act(link ? 'link' : 'copy', { id: i.id }, link ? '' : 'Copied');
       return el('li', {}, el('button', { type: 'button', className: 'tile txt' + (link ? ' url' : ''), textContent: i.text.slice(0, 160), title: i.text, onclick: f }),
@@ -423,7 +432,7 @@ function drawIn() {
     return el('li', {}, el('button', { type: 'button', className: 'tile', title: 'Open ' + i.name, ariaLabel: 'Open ' + i.name, onclick: () => act('open', { id: i.id }) },
       ...i.heic ? [el('small', { textContent: 'Getting ready' })] : shows(i.name) ? [el('img', { src: '/thumb/' + i.id, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(...plain()) })] : plain()),
       under(i.name, `${size(i.size)}, ${when(i.at)}`, ib('folder', 'Show in folder', () => act('reveal', { id: i.id }))));
-  }));
+  });
 }
 
 // ----- settings -----
@@ -458,30 +467,37 @@ function drawQR() {
 }
 
 // ----- HEIC to JPG -----
-let worker, converting = false;
-async function convert() {
-  const it = !converting && S.in.find(i => i.heic);
-  if (!it) return;
-  converting = true;
+// A few at once, since each takes a second or more. The helpers use a lot of
+// memory, so they go when there's nothing left to do.
+const most = Math.max(1, Math.min(3, navigator.hardwareConcurrency >> 1));
+const seen = new Set(), idle = [];
+let busy = 0, restT;
+function convert() {
+  for (const it of S.in) {
+    if (busy >= most) return;
+    if (!it.heic || seen.has(it.id)) continue;
+    seen.add(it.id); busy++; clearTimeout(restT);
+    toJPG(it).finally(() => { busy--; convert(); if (!busy) restT = setTimeout(() => { for (const w of idle.splice(0)) w.terminate() }, 20000) });
+  }
+}
+async function toJPG(it) {
   let jpg = new Blob();
+  const worker = idle.pop() || new Worker('/lib/heic-worker.js');
   try {
     const r = await fetch('/in/' + it.id);
-    if (r.ok) {
-      const buf = await r.arrayBuffer();
-      worker ||= new Worker('/lib/heic-worker.js');
-      const out = await new Promise((ok, no) => {
-        const t = setTimeout(() => no(new Error('too slow')), 90000);
-        worker.onmessage = e => { clearTimeout(t); ok(e.data) };
-        worker.onerror = e => { clearTimeout(t); no(e) };
-        worker.postMessage(buf, [buf]);
-      });
-      if (out.blob) jpg = out.blob;
-    }
-  } catch { worker?.terminate(); worker = null }
+    if (!r.ok) return idle.push(worker); // it's gone, or done already
+    const buf = await r.arrayBuffer();
+    const out = await new Promise((ok, no) => {
+      const t = setTimeout(() => no(new Error('too slow')), 90000);
+      worker.onmessage = e => { clearTimeout(t); ok(e.data) };
+      worker.onerror = e => { clearTimeout(t); no(e) };
+      worker.postMessage(buf, [buf]);
+    });
+    if (out.blob) jpg = out.blob;
+    idle.push(worker);
+  } catch { worker.terminate() }
   if (!jpg.size) toast(`${it.name} couldn't be turned into a JPG, so it's saved as it was.`);
   try { await post('/jpg/' + it.id, jpg) } catch (e) { toast(e.message) }
-  converting = false;
-  convert();
 }
 
 // ----- TV -----

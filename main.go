@@ -130,9 +130,11 @@ func main() {
 			log.Print("add: ", err)
 		}
 	}
-	a.settle(from)
-	a.applySystemSettings()
-	go pruneThumbs()
+	go func() { // none of this should hold up the window
+		a.settle(from)
+		a.applySystemSettings()
+		pruneThumbs()
+	}()
 	go a.keepCurrent(again)
 	go a.receiveScreens(a.config().Screens)
 	go func() {
