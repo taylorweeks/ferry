@@ -28,6 +28,7 @@ type Config struct {
 	PCKey  string `json:"pcKey"` // key for this PC's own window
 	Addr   string `json:"addr"`
 	Paired bool   `json:"paired"`
+	Smooth bool   `json:"smoothFirst"` // tvSmooth is on unless it's turned off, since 3.8
 	Settings
 }
 
@@ -71,15 +72,18 @@ func loadConfig() (Config, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
+	changed := !c.Smooth
+	if changed {
+		c.Smooth, c.TVSmooth = true, true
+	}
 	_, moved := os.Stat(receivedFile())
 	if errors.Is(moved, os.ErrNotExist) && strings.EqualFold(c.Folder, oldFolder()) { // the default before 3.4
-		c.Folder = downloadsDir()
-		if err := saveConfig(c); err != nil {
-			return c, err
-		}
+		c.Folder, changed = downloadsDir(), true
 	}
 	if len(c.Token) != 32 || len(c.PCKey) != 32 {
-		c.Token, c.PCKey = newKey(), newKey()
+		c.Token, c.PCKey, changed = newKey(), newKey(), true
+	}
+	if changed {
 		return c, saveConfig(c)
 	}
 	return c, nil

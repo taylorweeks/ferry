@@ -11,13 +11,40 @@ const hex = b => b.toString(16).padStart(2, '0');
 let decoder, time = 0, seen = 0;
 const say = t => { p.textContent = t; p.hidden = !t };
 
+// ----- showing pictures evenly -----
+// Wi-Fi delivers pictures unevenly, but the phone says when it drew each one.
+// So each is held until its place, by as little as the network allows.
+// The quickest pictures of the last seconds tell how the two clocks relate.
+const most = 34, recent = 2000;
+let queue = [], quick = [Infinity, Infinity], since = 0, hold = 0, tick = 16.7, lastTick = 0, phase = 0;
+
 function show(frame) {
-  const w = frame.displayWidth, h = frame.displayHeight;
+  const now = performance.now(), at = frame.timestamp / 1000, lag = now - at;
+  if (now - since > recent) { quick = [lag, quick[0]]; since = now }
+  quick[0] = Math.min(quick[0], lag);
+  const late = lag - Math.min(...quick);
+  hold = late > hold ? hold + (Math.min(late, most) - hold) / 2 : hold * .997;
+  queue.push({ frame, due: at + Math.min(...quick) + Math.min(hold, most) });
+  while (queue.length > 4) queue.shift().frame.close(); // the window is hidden, for example
+}
+
+function paint(now) {
+  requestAnimationFrame(paint);
+  const passed = now - lastTick;
+  lastTick = now;
+  if (passed > 2 && passed < 40) tick += (passed - tick) / 16;
+  let next, due;
+  while (queue.length && queue[0].due <= now + tick * (phase + .5)) { next?.close(); ({ frame: next, due } = queue.shift()) }
+  if (!next) return;
+  // Follow where pictures fall between two refreshes, or those on the edge would flip from one to the other.
+  phase = Math.max(-.5, Math.min(.5, phase + ((due - now) / tick - phase) / 16));
+  const w = next.displayWidth, h = next.displayHeight;
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
-  draw.drawImage(frame, 0, 0, w, h);
-  frame.close();
+  draw.drawImage(next, 0, 0, w, h);
+  next.close();
   if (!seen++) say('');
 }
+requestAnimationFrame(paint);
 
 // A picture that can stand alone has a part of kind 5.
 function isKey(b) {
@@ -31,25 +58,28 @@ function isKey(b) {
 async function settings(b) {
   if (decoder?.state === 'configured') await decoder.flush().catch(() => {});
   if (!decoder || decoder.state === 'closed') decoder = new VideoDecoder({ output: show, error: e => say(`This PC couldn't decode the picture. ${e.message}`) });
-  const description = b.slice(4);
+  const description = b.slice();
   decoder.configure({ codec: 'avc1.' + hex(description[1]) + hex(description[2]) + hex(description[3]), description, optimizeForLatency: true });
 }
 
+// Each part has its kind, size and time in front.
 async function* parts(stream) {
-  const r = stream.getReader();
-  let held = new Uint8Array(0);
+  const r = stream.getReader(), ahead = 13;
+  let held = new Uint8Array(1 << 20), view = new DataView(held.buffer), from = 0, to = 0;
   for (;;) {
-    while (held.length >= 5) {
-      const size = 5 + ((held[1] << 24 | held[2] << 16 | held[3] << 8 | held[4]) >>> 0);
-      if (held.length < size) break;
-      yield [held[0], held.subarray(5, size)];
-      held = held.subarray(size);
+    let size = ahead;
+    while (to - from >= ahead && to - from >= (size = ahead + view.getUint32(from + 1))) {
+      yield [held[from], view.getFloat64(from + 5), held.subarray(from + ahead, from + size)];
+      from += size; size = ahead;
     }
     const { done, value } = await r.read();
     if (done) return;
-    const more = new Uint8Array(held.length + value.length);
-    more.set(held); more.set(value, held.length);
-    held = more;
+    if (to + value.length > held.length) { // move to the front, or to a bigger place
+      const left = held.subarray(from, to), room = size + value.length;
+      if (room > held.length) { held = new Uint8Array(2 * room); view = new DataView(held.buffer) }
+      held.set(left); to -= from; from = 0;
+    }
+    held.set(value, to); to += value.length;
   }
 }
 
@@ -58,9 +88,9 @@ async function* parts(stream) {
   const r = await fetch('/screen/data');
   if (!r.ok) return say(await r.text());
   navigator.wakeLock?.request('screen').catch(() => {});
-  for await (const [kind, b] of parts(r.body)) {
+  for await (const [kind, at, b] of parts(r.body)) {
     if (kind === 1) await settings(b);
-    else if (decoder?.state === 'configured') decoder.decode(new EncodedVideoChunk({ type: isKey(b) ? 'key' : 'delta', timestamp: time += 16667, data: b }));
+    else if (decoder?.state === 'configured') decoder.decode(new EncodedVideoChunk({ type: isKey(b) ? 'key' : 'delta', timestamp: time = at > time ? at : time + 1, data: b }));
   }
   say('The iPhone stopped showing its screen.');
 })();

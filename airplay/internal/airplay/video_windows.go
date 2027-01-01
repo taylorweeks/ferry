@@ -1,18 +1,20 @@
 package airplay
 
 /*
-#cgo LDFLAGS: -lmfuuid -ld3d11 -ldxgi -ldxguid -lole32 -luser32 -lgdi32 -lwinmm
+#cgo LDFLAGS: -lmfuuid -ld3d11 -ldxgi -ldxguid -lole32 -luser32 -lgdi32 -lwinmm -lavrt
 #include <stdint.h>
 typedef struct DTVideo DTVideo;
 DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
 	int32_t *status, const char **stage);
 void dt_video_close(DTVideo *video);
-int32_t dt_video_grab(DTVideo *video, int *changed);
+int32_t dt_video_grab(DTVideo *video, int *changed, int64_t *age);
+int32_t dt_video_draw(DTVideo *video);
 int32_t dt_video_input(DTVideo *video, int64_t pts, int64_t duration);
 int32_t dt_video_output(DTVideo *video, const void **data, uint32_t *size, int64_t *pts,
 	const void **config, uint32_t *config_size);
 int32_t dt_video_bitrate(DTVideo *video, int bits);
 int32_t dt_video_keyframe(DTVideo *video);
+void dt_urgent(void);
 */
 import "C"
 
@@ -36,6 +38,17 @@ const (
 	// and then only now and again.
 	settle     = 250 * time.Millisecond
 	stillEvery = 500 * time.Millisecond
+
+	// Decoders can start at a key picture. Those take many bits, so the others
+	// get better if they are rare. Nothing is lost on the way to the TV.
+	keyEvery = 10 // seconds
+
+	// How often to ask Windows for a new picture, or the encoder for its work.
+	// Waiting inside Windows instead would keep the encoder from the card.
+	lookEvery = time.Millisecond
+	lookStill = 3 * time.Millisecond
+
+	oldest = 100 * time.Millisecond // a picture that Windows drew longer ago is counted from now
 )
 
 func hresult(what string, status C.int32_t) error {
@@ -85,7 +98,7 @@ type look struct {
 }
 
 func (v *Video) captureBy(ctx context.Context, w way) error {
-	gop := 2 * v.fps
+	gop := keyEvery * v.fps
 	kbps := v.kbps.Load()
 	var status C.int32_t
 	var stage *C.char
@@ -94,33 +107,102 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 		return hresult(C.GoString(stage), status)
 	}
 	defer C.dt_video_close(enc)
+	C.dt_urgent()
+
+	origin := time.Now().Add(-oldest) // encoders don't like times below zero
+	var base time.Duration            // turns the encoder's times into ours
+	var stuck time.Time
+	made := 0
+	// collect passes on the pictures that the encoder has finished.
+	collect := func() error {
+		for retries := 0; ; {
+			var data, header unsafe.Pointer
+			var size, headerSize C.uint32_t
+			var pts C.int64_t
+			status := C.dt_video_output(enc, &data, &size, &pts, &header, &headerSize)
+			if status == 2 && retries < 2 { // the encoder changed its output format
+				retries++
+				continue
+			}
+			if status == 1 {
+				if !stuck.IsZero() && time.Since(stuck) > stuckAfter {
+					return errors.New("the video encoder stopped making pictures")
+				}
+				return nil
+			}
+			if status != 0 || size == 0 {
+				return hresult("finish a picture", status)
+			}
+			if made == 0 { // encoders can count from anywhere
+				base -= time.Duration(pts) * mfTick
+				log.Printf("showing the screen with %s, %dx%d at %d kbps", w.name, v.width, v.height, kbps)
+			}
+			made++
+			stuck = time.Time{}
+			v.deliver(ctx, unsafe.Slice((*byte)(data), int(size)), unsafe.Slice((*byte)(header), int(headerSize)),
+				origin.Add(base+time.Duration(pts)*mfTick))
+		}
+	}
 
 	ctx, stop := context.WithCancel(ctx)
-	every := time.Second / time.Duration(v.fps)
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	read := func() (l look, ok bool) {
-		select {
-		case <-ctx.Done():
-			return l, false
-		case <-tick.C:
+	p := newPace(v.fps)
+	var drawn time.Time // what was read last
+	fresh := false      // and not used yet
+	// read waits for the next picture. It also returns without a new one, when
+	// the screen doesn't change. meanwhile runs while it waits.
+	read := func(meanwhile func() error) (l look, err error) {
+		for ; ; time.Sleep(lookEvery) {
+			if err := ctx.Err(); err != nil {
+				return l, err
+			}
+			if err := meanwhile(); err != nil {
+				return l, err
+			}
+			now := time.Now()
+			if w.read == 0 && !p.welcome(now) {
+				continue // this way is too much work to do it more often
+			}
+			var changed C.int
+			var age C.int64_t
+			if l.status = C.dt_video_grab(enc, &changed, &age); l.status < 0 {
+				return l, nil
+			}
+			if changed != 0 {
+				fresh, drawn = true, now
+				if age := time.Duration(age) * mfTick; age > 0 && age < oldest {
+					drawn = time.Now().Add(-age)
+				}
+			}
+			now = time.Now()
+			if fresh && (w.read == 0 || p.welcome(drawn) || p.overdue(now)) {
+				if l.status = C.dt_video_draw(enc); l.status == 1 {
+					continue
+				}
+				fresh, l.at, l.changed = false, drawn, true
+				p.took(drawn)
+				return l, nil
+			}
+			if !fresh && p.late(now) {
+				l.at = now
+				p.repeated(now)
+				return l, nil
+			}
+			if now.Sub(drawn) > time.Second {
+				time.Sleep(lookStill - lookEvery)
+			}
 		}
-		var changed C.int
-		l.at = time.Now()
-		l.status = C.dt_video_grab(enc, &changed)
-		l.changed = changed != 0
-		return l, true
 	}
-	next := read
+	next := func() (look, error) { return read(collect) }
 	if w.encode == 0 {
 		// Windows makes us wait for the screen, so encode in the meantime.
 		looks := make(chan look)
 		go func() {
 			defer close(looks)
 			runtime.LockOSThread() // for good, so that GDI's things go with the thread
+			C.dt_urgent()
 			for {
-				l, ok := read()
-				if !ok {
+				l, err := read(func() error { return nil })
+				if err != nil {
 					return
 				}
 				select {
@@ -134,22 +216,37 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 			for range looks {
 			}
 		}()
-		next = func() (look, bool) { l, ok := <-looks; return l, ok }
+		next = func() (look, error) {
+			if l, ok := <-looks; ok {
+				return l, nil
+			}
+			return look{}, ctx.Err()
+		}
 	}
 	defer stop()
 
-	origin := time.Now()
-	var base time.Duration // turns the encoder's times into ours
-	var changed, sent, stuck time.Time
-	for n, made := 0, 0; ; {
-		l, ok := next()
-		if !ok {
+	var changed, sent, last time.Time
+	owed := false // a picture that the encoder had no room for
+	for n := 0; ; {
+		var l look
+		var err error
+		if owed {
+			time.Sleep(lookEvery)
+			l.at = time.Now()
+			err = collect()
+		} else {
+			l, err = next()
+		}
+		if ctx.Err() != nil {
 			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if l.status < 0 {
 			return hresult("read the screen", l.status)
 		}
-		now := l.at
+		now := time.Now()
 		if l.changed {
 			changed = now
 		}
@@ -163,60 +260,42 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 			}
 		}
 		key := v.wantKey.Swap(false) || n%gop == 0
-		if !key && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {
+		if !key && !owed && !v.keyless && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {
 			continue
 		}
 		if key {
 			C.dt_video_keyframe(enc)
 		}
-		at := now.Sub(origin)
-		status := C.dt_video_input(enc, C.int64_t(at/mfTick), C.int64_t(every/mfTick))
+		if !l.at.After(last) {
+			l.at = last.Add(time.Millisecond)
+		}
+		at := l.at.Sub(origin)
+		status := C.dt_video_input(enc, C.int64_t(at/mfTick), C.int64_t(time.Second/time.Duration(v.fps)/mfTick))
 		if status < 0 {
 			return hresult("encode the screen", status)
 		}
-		if status == 2 { // Windows is hiding the screen
+		owed = status == 1
+		if status != 0 {
 			if key {
 				v.wantKey.Store(true)
 			}
-			if made > 0 {
+			if status == 2 && made > 0 { // Windows is hiding the screen
+				stuck = time.Time{}
 				continue
 			}
-		}
-		if status == 0 {
+		} else {
 			if n == 0 {
 				base = at
 			}
 			n++
-			sent = now
+			sent, last = now, l.at
+			v.keyless = v.keyless || key
 		}
 		if stuck.IsZero() {
 			stuck = now
-		} else if now.Sub(stuck) > stuckAfter {
-			return errors.New("the video encoder stopped making pictures")
 		}
-		for retries := 0; ; {
-			var data, header unsafe.Pointer
-			var size, headerSize C.uint32_t
-			var pts C.int64_t
-			status := C.dt_video_output(enc, &data, &size, &pts, &header, &headerSize)
-			if status == 2 && retries < 2 { // the encoder changed its output format
-				retries++
-				continue
-			}
-			if status == 1 {
-				break
-			}
-			if status != 0 || size == 0 {
-				return hresult("finish a picture", status)
-			}
-			if made == 0 { // encoders can count from anywhere
-				base -= time.Duration(pts) * mfTick
-				log.Printf("showing the screen with %s, %dx%d at %d kbps", w.name, v.width, v.height, kbps)
-			}
-			made++
-			stuck = time.Time{}
-			v.deliver(ctx, unsafe.Slice((*byte)(data), int(size)), unsafe.Slice((*byte)(header), int(headerSize)),
-				origin.Add(base+time.Duration(pts)*mfTick))
+		if err := collect(); err != nil {
+			return err
 		}
 	}
 }

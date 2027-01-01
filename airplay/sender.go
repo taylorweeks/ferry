@@ -37,7 +37,7 @@ type Options struct {
 	TV     TV     `json:"tv"`
 	Creds  string `json:"creds"` // where pairings are kept
 	Sound  bool   `json:"sound"`
-	Smooth bool   `json:"smooth"` // 60 pictures a second instead of 30
+	Smooth bool   `json:"smooth"` // 60 pictures a second instead of 30, if the TV can
 	Card   bool   `json:"card"`   // use the graphics card
 	Again  bool   `json:"again"`  // pair again, because the TV was reset
 }
@@ -235,10 +235,6 @@ func Send(ctx context.Context, opt Options, ask Ask, connected func(name string)
 }
 
 func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started func(bool)) error {
-	fps := 30
-	if s.opt.Smooth {
-		fps = 60
-	}
 	var video *core.Video
 	defer func() {
 		if video != nil {
@@ -246,9 +242,12 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 		}
 	}()
 	setup := func() (*core.MirrorSession, error) {
-		return s.client.SetupMirror(ctx, s.opt.Sound, func(w, h int) (err error) {
+		return s.client.SetupMirror(ctx, s.opt.Sound, func(w, h, fps int) (err error) {
 			if video != nil { // setup was retried
 				return nil
+			}
+			if !s.opt.Smooth {
+				fps = 30
 			}
 			if video, err = core.StartVideo(ctx, w, h, fps, s.opt.Card); err != nil {
 				return fail(ErrCapture, err)

@@ -26,8 +26,8 @@ const (
 	rateRecovery  = 2 * time.Second
 	minimumKbps   = 1000
 	lowestKbps    = 1800
-	highestKbps   = 16000
-	pixelsPerKbps = 7500 // each second
+	highestKbps   = 25000
+	pixelsPerKbps = 5000 // each second
 )
 
 // picture is one encoded frame in the buffer it is sent from: the header,
@@ -53,6 +53,7 @@ type Video struct {
 	err      error
 
 	live, wantKey atomic.Bool
+	keyless       bool // a key picture was asked for and hasn't come; only capture uses it
 	kbps          atomic.Int32
 
 	sps, pps, config []byte
@@ -160,6 +161,7 @@ func (v *Video) deliver(ctx context.Context, encoded, header []byte, at time.Tim
 		p.buf = append(binary.BigEndian.AppendUint32(p.buf, uint32(len(unit))), unit...)
 	})
 	if p.key {
+		v.keyless = false
 		if v.sps == nil || v.pps == nil {
 			units(header, func(unit []byte) { v.settings(unit) })
 		}
@@ -229,8 +231,8 @@ func (r *rate) wrote(bytes int, took time.Duration, now time.Time) bool {
 
 // StreamVideo sends pictures until ctx, the capture or the connection ends.
 func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
-	v.wantKey.Store(true)
 	v.live.Store(true)
+	v.wantKey.Store(true)
 	kbps := int(v.kbps.Load())
 	speed := rate{most: kbps, now: kbps}
 	var config []byte
@@ -247,6 +249,7 @@ func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
 		}
 		if config == nil && p.config == nil {
 			v.recycle(p) // a TV can only start from a key picture
+			v.wantKey.Store(true)
 			continue
 		}
 		stamp, timeline, err := s.pictureTime(p.at)
@@ -269,6 +272,7 @@ func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
 			config = p.config
 		}
 		now := time.Now()
+		s.lead.sent(now.Sub(p.at), now)
 		if speed.wrote(len(p.buf), now.Sub(began), now) {
 			log.Printf("video bitrate is now %d kbps", speed.now)
 			v.kbps.Store(int32(speed.now))
@@ -283,7 +287,7 @@ func (s *MirrorSession) pictureTime(at time.Time) (stamp, timeline uint64, err e
 	if age := time.Since(at); age < -time.Second || age > 30*time.Second {
 		return 0, 0, fmt.Errorf("a picture has an impossible age of %v", age)
 	}
-	stamp, timeline = s.clockAt(at.Add(s.videoLead))
+	stamp, timeline = s.clockAt(at.Add(s.lead.now))
 	stamp = max(stamp, s.lastStamp+1)
 	s.lastStamp = stamp
 	return stamp, timeline, nil

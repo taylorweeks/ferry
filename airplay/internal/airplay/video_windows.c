@@ -8,6 +8,7 @@
 #include <codecapi.h>
 #include <oleauto.h>
 #include <timeapi.h>
+#include <avrt.h>
 #include <stdlib.h>
 
 // CLSID_CMSH264EncoderMFT from wmcodecdsp.h. That header pulls in legacy
@@ -40,11 +41,10 @@ static HRESULT dt_load(void) {
 }
 
 #define DT_PICTURES 4
-#define DT_OUTPUT_WAIT 10 // ms
 
 typedef struct {
     DTScreen screen;
-    int width, height, fps, bitrate, gop;
+    int width, height, fps, bitrate, gop, profile;
     BOOL com, loaded, started;
 
     IMFTransform *encoder;
@@ -55,14 +55,13 @@ typedef struct {
     IMFMediaEventGenerator *events;
     IMFDXGIDeviceManager *manager;
     IMFVideoSampleAllocatorEx *textures;
-    int wanted, ready, inside;
+    int wanted, ready;
 
     // The encoder on the processor takes pictures from memory. One thread
     // reads the screen into them while another encodes.
     IMFMediaBuffer *pictures[DT_PICTURES];
     IMFMediaBuffer *picture; // the latest of them
     SRWLOCK turn;            // for picture
-    BOOL missed;             // a change that found no free picture
 
     BYTE *encoded;
     size_t capacity;
@@ -78,7 +77,17 @@ static HRESULT dt_set(DTVideo *v, const GUID *key, VARTYPE kind, UINT32 value) {
     return ICodecAPI_SetValue(v->controls, key, &setting);
 }
 
+// dt_urgent keeps other programs from holding up the thread it's called on.
+void dt_urgent(void) {
+    DWORD index = 0;
+    AvSetMmThreadCharacteristicsW(L"Capture", &index);
+}
+
+// A sixth of a second's worth, so that no picture is huge.
+static void dt_limit(DTVideo *v, int bits) { dt_set(v, &dt_AVEncCommonBufferSize, VT_UI4, bits / 8 / 6); }
+
 int32_t dt_video_bitrate(DTVideo *v, int bits) {
+    dt_limit(v, bits);
     return dt_set(v, &dt_AVEncCommonMeanBitRate, VT_UI4, (UINT32)bits);
 }
 
@@ -103,7 +112,7 @@ static HRESULT dt_type(DTVideo *v, BOOL output, BOOL colors, IMFMediaType **type
         IMFMediaType_SetUINT32(t, &MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     }
     if (output) {
-        IMFMediaType_SetUINT32(t, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+        IMFMediaType_SetUINT32(t, &MF_MT_MPEG2_PROFILE, v->profile);
         IMFMediaType_SetUINT32(t, &MF_MT_AVG_BITRATE, v->bitrate);
     }
     return S_OK;
@@ -123,7 +132,7 @@ static void dt_encoder_close(DTVideo *v) {
     RELEASE(v->events);
     RELEASE(v->controls);
     RELEASE(v->encoder);
-    v->wanted = v->ready = v->inside = 0;
+    v->wanted = v->ready = 0;
 }
 
 // Sets up an encoder that was just created.
@@ -144,13 +153,15 @@ static HRESULT dt_encoder_start(DTVideo *v) {
     dt_set(v, &dt_AVLowLatencyMode, VT_BOOL, TRUE);
     dt_set(v, &dt_AVEncCommonRateControlMode, VT_UI4, eAVEncCommonRateControlMode_CBR);
     dt_set(v, &dt_AVEncCommonMeanBitRate, VT_UI4, v->bitrate);
-    dt_set(v, &dt_AVEncCommonBufferSize, VT_UI4, v->bitrate / 8 / 4); // a quarter second, so no picture is huge
+    dt_limit(v, v->bitrate);
     dt_set(v, &dt_AVEncMPVGOPSize, VT_UI4, v->gop);
     dt_set(v, &dt_AVEncMPVDefaultBPictureCount, VT_UI4, 0);
 
     IMFMediaType *output = NULL, *input = NULL;
     hr = E_FAIL;
-    for (int colors = 1; colors >= 0 && FAILED(hr); colors--) { // some encoders refuse those
+    for (int plain = 0; plain < 4 && FAILED(hr); plain++) { // some encoders refuse the best there is
+        BOOL colors = !(plain & 1);
+        v->profile = plain & 2 ? eAVEncH264VProfile_Main : eAVEncH264VProfile_High;
         RELEASE(input);
         RELEASE(output);
         hr = dt_type(v, TRUE, colors, &output);
@@ -239,7 +250,9 @@ DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, in
     }
     if (SUCCEEDED(hr)) {
         *stage = "start the video encoder";
-        if (encode_card) {
+        if (encode_card && !v->screen.video) {
+            hr = E_NOTIMPL;
+        } else if (encode_card) {
             hr = dt_encoder_card(v);
         } else {
             hr = CoCreateInstance(&dt_CMSH264EncoderMFT, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&v->encoder);
@@ -271,29 +284,36 @@ static HRESULT dt_picture(DTVideo *v, IMFMediaBuffer **buffer) {
     return S_FALSE;
 }
 
-// Reads the screen, and reports if it looks different from last time.
-int32_t dt_video_grab(DTVideo *v, int *changed) {
+// Reads the screen, and reports if it looks different from last time. age is how
+// long ago Windows drew it, or 0 if that isn't known, in units of 100 ns.
+int32_t dt_video_grab(DTVideo *v, int *changed, int64_t *age) {
     BOOL different;
     HRESULT hr = dt_screen_grab(&v->screen, &different);
-    different |= v->missed;
-    if (hr == S_OK && different && !v->manager) {
-        IMFMediaBuffer *next = NULL;
-        BYTE *data;
-        hr = dt_picture(v, &next);
-        if (hr == S_OK) hr = IMFMediaBuffer_Lock(next, &data, NULL, NULL);
-        if (hr == S_OK) {
-            hr = dt_screen_memory(&v->screen, data);
-            IMFMediaBuffer_Unlock(next);
-        }
-        if (hr == S_OK) {
-            AcquireSRWLockExclusive(&v->turn);
-            v->picture = next;
-            ReleaseSRWLockExclusive(&v->turn);
-        }
-        v->missed = hr != S_OK;
-        different = !v->missed;
-    }
+    LARGE_INTEGER now, second;
     *changed = different;
+    *age = 0;
+    if (v->screen.shown && QueryPerformanceCounter(&now) && QueryPerformanceFrequency(&second))
+        *age = (now.QuadPart - v->screen.shown) * 10000000 / second.QuadPart;
+    return hr;
+}
+
+// Makes a picture of what was read, for dt_video_input. Returns 1 if there is no
+// room for it yet.
+int32_t dt_video_draw(DTVideo *v) {
+    dt_screen_draw(&v->screen);
+    if (v->manager) return S_OK;
+    IMFMediaBuffer *next = NULL;
+    BYTE *data;
+    HRESULT hr = dt_picture(v, &next);
+    if (hr == S_OK) hr = IMFMediaBuffer_Lock(next, &data, NULL, NULL);
+    if (hr != S_OK) return hr;
+    hr = dt_screen_memory(&v->screen, data);
+    IMFMediaBuffer_Unlock(next);
+    if (hr == S_OK) {
+        AcquireSRWLockExclusive(&v->turn);
+        v->picture = next;
+        ReleaseSRWLockExclusive(&v->turn);
+    }
     return hr;
 }
 
@@ -352,10 +372,7 @@ int32_t dt_video_input(DTVideo *v, int64_t pts, int64_t duration) {
     if (hr == S_OK) hr = IMFSample_SetSampleDuration(sample, duration);
     if (hr == S_OK) hr = IMFTransform_ProcessInput(v->encoder, v->in, sample, 0);
     RELEASE(sample);
-    if (hr == S_OK && v->events) {
-        v->wanted--;
-        v->inside++;
-    }
+    if (hr == S_OK && v->events) v->wanted--;
     return hr;
 }
 
@@ -390,14 +407,9 @@ int32_t dt_video_output(DTVideo *v, const void **data, uint32_t *size, int64_t *
         const void **config, uint32_t *config_size) {
     HRESULT hr;
     if (v->events) {
-        // It works on its own, so give it a moment to finish.
-        for (int waited = 0;; waited++) {
-            hr = dt_events(v);
-            if (FAILED(hr)) return hr;
-            if (v->ready) break;
-            if (!v->inside || waited >= DT_OUTPUT_WAIT) return S_FALSE;
-            Sleep(1);
-        }
+        hr = dt_events(v);
+        if (FAILED(hr)) return hr;
+        if (!v->ready) return S_FALSE;
         v->ready--;
     }
     MFT_OUTPUT_STREAM_INFO info;
@@ -414,10 +426,7 @@ int32_t dt_video_output(DTVideo *v, const void **data, uint32_t *size, int64_t *
         output.pSample = own;
     }
     if (SUCCEEDED(hr)) hr = IMFTransform_ProcessOutput(v->encoder, 0, 1, &output, &status);
-    if (hr == S_OK) {
-        if (v->events) v->inside--;
-        hr = output.pSample ? dt_take(v, output.pSample, size, pts) : E_UNEXPECTED;
-    }
+    if (hr == S_OK) hr = output.pSample ? dt_take(v, output.pSample, size, pts) : E_UNEXPECTED;
     RELEASE(output.pEvents);
     if (output.pSample != own) RELEASE(output.pSample);
     RELEASE(own);

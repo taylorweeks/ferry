@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"math/rand/v2"
 	"net"
 	"testing"
 	"time"
@@ -152,6 +153,13 @@ func TestReport(t *testing.T) {
 	if got := send(9); got != audioLead {
 		t.Errorf("after glitches: %v", got)
 	}
+	l = newLatency(audioLeadWiFi, true)
+	if got := l.lead(); got != 120*time.Millisecond {
+		t.Errorf("on Wi-Fi: %v", got)
+	}
+	if got := send(9); got != audioLeadWiFi {
+		t.Errorf("after glitches on Wi-Fi: %v", got)
+	}
 }
 
 func TestInfo(t *testing.T) {
@@ -169,6 +177,12 @@ func TestInfo(t *testing.T) {
 	}
 	if w, h := i.videoSize(); w != 1920 || h != 1080 {
 		t.Errorf("size %dx%d", w, h)
+	}
+	if got := i.pictureRate(); got != 60 {
+		t.Errorf("%d pictures a second", got)
+	}
+	if got := (&ReceiverInfo{Model: "AppleTV3,2"}).pictureRate(); got != 30 {
+		t.Errorf("%d pictures a second for an old TV", got)
 	}
 	if i.RequiredPairingCredential() != PairingCredentialPIN {
 		t.Error("the code isn't asked for")
@@ -241,4 +255,84 @@ func mustPlist(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// The delay follows what it takes, but not every hiccup.
+func TestPictureLead(t *testing.T) {
+	l := pictureLead{now: videoLeadWiFi, trip: pictureTripWiFi}
+	now := time.Now()
+	send := func(age time.Duration, seconds int) time.Duration {
+		for range seconds * 60 {
+			now = now.Add(time.Second / 60)
+			l.sent(age, now)
+		}
+		return l.now.Round(time.Millisecond)
+	}
+	if got := send(12*time.Millisecond, 60); got != 72*time.Millisecond {
+		t.Errorf("a quick PC: %v", got)
+	}
+	l.sent(60*time.Millisecond, now)
+	if got := l.now.Round(time.Millisecond); got != 96*time.Millisecond {
+		t.Errorf("after one slow picture: %v", got)
+	}
+	if got := send(50*time.Millisecond, 1); got != 110*time.Millisecond {
+		t.Errorf("a slow PC: %v", got)
+	}
+	if got := send(time.Second, 1); got != 110*time.Millisecond {
+		t.Errorf("pictures that the encoder kept: %v", got)
+	}
+	if got := send(200*time.Millisecond, 1); got != mostVideoLead {
+		t.Errorf("a bad network: %v", got)
+	}
+	if got := send(0, 60); got != pictureTripWiFi {
+		t.Errorf("after all that: %v", got)
+	}
+}
+
+// Every picture of a screen that isn't faster than fps must get through, and
+// quickly. A faster screen may not send more than that, and the pictures must
+// stay even if the numbers allow it. Screens draw with some jitter.
+func TestPace(t *testing.T) {
+	const ms = time.Millisecond
+	for _, c := range []struct {
+		screen, fps, least, most int
+		wait                     time.Duration // at most, from drawn to read
+		even                     bool
+	}{
+		{60, 60, 599, 600, 2 * ms, true}, {59, 60, 589, 590, 2 * ms, true}, {64, 60, 590, 612, 18 * ms, false},
+		{30, 60, 299, 300, 2 * ms, true}, {24, 60, 239, 240, 2 * ms, true}, {120, 60, 598, 601, 2 * ms, true},
+		{144, 60, 570, 612, 2 * ms, false}, {240, 60, 590, 612, 2 * ms, false}, {75, 60, 590, 612, 16 * ms, false},
+		{60, 30, 299, 301, 2 * ms, true}, {120, 30, 298, 301, 2 * ms, false},
+	} {
+		chance := rand.New(rand.NewPCG(3, 4))
+		p := newPace(c.fps)
+		start := time.Now()
+		var drawn []time.Duration
+		for i := range 10 * c.screen {
+			drawn = append(drawn, time.Duration(i)*time.Second/time.Duration(c.screen)+time.Duration(chance.IntN(1400))*time.Microsecond)
+		}
+		seen, next, taken, uneven := -1, 0, 0, 0
+		var longest time.Duration
+		for at := time.Duration(0); at < 10*time.Second; at += ms {
+			now := start.Add(at)
+			for next < len(drawn) && drawn[next] <= at {
+				next++
+			}
+			newest := next - 1
+			if newest > seen && (p.welcome(start.Add(drawn[newest])) || p.overdue(now)) {
+				if seen >= 0 && newest-seen != max(c.screen/c.fps, 1) {
+					uneven++
+				}
+				longest = max(longest, at-drawn[newest])
+				seen = newest
+				taken++
+				p.took(start.Add(drawn[newest]))
+			} else if newest == seen && p.late(now) {
+				p.repeated(now)
+			}
+		}
+		if taken < c.least || taken > c.most || longest > c.wait || c.even && uneven > 0 {
+			t.Errorf("a %d Hz screen at %d: %d pictures in 10 s, up to %v old, %d uneven", c.screen, c.fps, taken, longest, uneven)
+		}
+	}
 }

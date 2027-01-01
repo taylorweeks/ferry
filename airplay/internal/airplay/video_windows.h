@@ -22,6 +22,7 @@ typedef struct {
 } DTBitmap;
 
 // DTScreen reads the screen with the graphics card, or with GDI if device is NULL.
+// Without video, the card can't resize, so the processor does that.
 typedef struct {
     int width, height; // of the pictures to make
 
@@ -36,12 +37,17 @@ typedef struct {
     ID3D11VideoProcessor *scaler;
     ID3D11VideoProcessorInputView *source;
     ID3D11Texture2D *small, *readable; // for an encoder that runs on the processor
+    int sw, sh;       // of the screen
+    int64_t shown;    // when Windows drew it, by its performance counter, or 0
     BOOL first, pointer;
+    BOOL undrawn; // clean has changed since drawn was made
     DWORD lost; // when copying the screen stopped working, or 0
+    DWORD tried; // when that was last started, or 0
 
     HDC screen;
     DTBitmap now, before; // the whole screen, this time and last time
     BYTE *resized;        // BGRA, in the size of the pictures
+    BYTE *flat;           // BGRA, in the size of the screen
     void *room;
 } DTScreen;
 
@@ -51,6 +57,10 @@ void dt_screen_close(DTScreen *s);
 // Reads the screen again. changed stays FALSE if it looks the same, or can't be
 // read for now, as while Windows asks for permission.
 HRESULT dt_screen_grab(DTScreen *s, BOOL *changed);
+
+// Gets the last screen ready for these. It can be skipped for screens that
+// aren't needed.
+void dt_screen_draw(DTScreen *s);
 
 // Turns the last screen into an NV12 picture, in a texture or in memory.
 HRESULT dt_screen_texture(DTScreen *s, ID3D11Texture2D *to, UINT index);

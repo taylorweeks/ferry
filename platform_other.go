@@ -57,9 +57,5 @@ func moveIn(Config, []string) bool { return false }
 
 var trayClosed = make(chan struct{})
 
-func keepAwake() {}
-
-type speaker struct{ heard int }
-
-func (s *speaker) play(samples []int16) { s.heard += len(samples) }
-func (s *speaker) close()               {}
+func keepAwake()    {}
+func dontThrottle() {}

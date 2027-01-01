@@ -65,6 +65,7 @@ type ReceiverInfo struct {
 		Lines     plistFloat `plist:"heightPixels"`
 		MaxPixels plistFloat `plist:"widthPixelsMax"`
 		MaxLines  plistFloat `plist:"heightPixelsMax"`
+		MaxRate   plistFloat `plist:"maxFPS"`
 	} `plist:"displays"`
 
 	volumeKnown bool
@@ -249,6 +250,19 @@ func (i *ReceiverInfo) videoSize() (w, h int) {
 		return int(math.Round(1920*scale)) &^ 1, int(math.Round(1080*scale)) &^ 1
 	}
 	return 1920, 1080
+}
+
+// pictureRate returns how many pictures a second this TV can take. The Apple
+// TVs before the 4th generation can't decode 60 of them in full HD.
+func (i *ReceiverInfo) pictureRate() int {
+	old := strings.HasPrefix(i.Model, "AppleTV2,") || strings.HasPrefix(i.Model, "AppleTV3,")
+	if len(i.Displays) > 0 && i.Displays[0].MaxRate > 0 {
+		old = i.Displays[0].MaxRate < 50
+	}
+	if old {
+		return 30
+	}
+	return 60
 }
 
 const (

@@ -6,6 +6,7 @@
 
 // How long the screen can be unreadable for an unknown reason.
 #define DT_LOST_LIMIT 5000
+#define DT_TRY_EVERY 30 // ms
 
 static void dt_draw_pointer(HDC dc, int sw, int sh) {
     CURSORINFO cursor = { .cbSize = sizeof(cursor) };
@@ -61,6 +62,18 @@ static void dt_card_stop(DTScreen *s) {
     RELEASE(s->drawn);
     RELEASE(s->clean);
     RELEASE(s->copy);
+    if (!s->video) RELEASE(s->readable); // it's as large as the screen
+}
+
+// Makes room for resizing a screen that is sw wide on the processor.
+static HRESULT dt_resize_ready(DTScreen *s, int sw, int sh) {
+    free(s->resized);
+    free(s->room);
+    free(s->flat);
+    s->resized = calloc((size_t)s->width * s->height, 4);
+    s->room = malloc(dt_resize_room(sw, s->width));
+    s->flat = s->device ? malloc((size_t)sw * sh * 4) : NULL;
+    return s->resized && s->room && (s->flat || !s->device) ? S_OK : E_OUTOFMEMORY;
 }
 
 // Starts copying the screen. It has to start over when the resolution changes.
@@ -79,7 +92,7 @@ static HRESULT dt_card_start(DTScreen *s) {
 
     DXGI_OUTDUPL_DESC desc;
     IDXGIOutputDuplication_GetDesc(s->copy, &desc);
-    int sw = desc.ModeDesc.Width, sh = desc.ModeDesc.Height;
+    int sw = s->sw = desc.ModeDesc.Width, sh = s->sh = desc.ModeDesc.Height;
     if (desc.Rotation > DXGI_MODE_ROTATION_IDENTITY) hr = E_NOTIMPL; // GDI turns it the right way
     D3D11_TEXTURE2D_DESC texture = {
         .Width = sw, .Height = sh, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -88,6 +101,16 @@ static HRESULT dt_card_start(DTScreen *s) {
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(s->device, &texture, NULL, &s->clean);
     texture.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(s->device, &texture, NULL, &s->drawn);
+    s->first = s->pointer = TRUE;
+    if (!s->video) {
+        texture.BindFlags = texture.MiscFlags = 0;
+        texture.Usage = D3D11_USAGE_STAGING;
+        texture.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(s->device, &texture, NULL, &s->readable);
+        if (SUCCEEDED(hr)) hr = dt_resize_ready(s, sw, sh);
+        if (FAILED(hr)) dt_card_stop(s);
+        return hr;
+    }
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {
         .InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, .InputFrameRate = {60, 1}, .OutputFrameRate = {60, 1},
         .InputWidth = sw, .InputHeight = sh, .OutputWidth = s->width, .OutputHeight = s->height,
@@ -111,7 +134,6 @@ static HRESULT dt_card_start(DTScreen *s) {
     ID3D11VideoContext_VideoProcessorSetOutputTargetRect(s->scaling, s->scaler, TRUE, &all);
     ID3D11VideoContext_VideoProcessorSetOutputColorSpace(s->scaling, s->scaler, &tv);
     ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(s->scaling, s->scaler, FALSE, &black);
-    s->first = s->pointer = TRUE;
     return S_OK;
 }
 
@@ -126,13 +148,20 @@ static HRESULT dt_card_open(DTScreen *s) {
     s->adapter = card.AdapterLuid;
     hr = D3D11CreateDevice((IDXGIAdapter *)adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &s->device, NULL, &s->context);
+    if (hr == DXGI_ERROR_UNSUPPORTED)
+        hr = D3D11CreateDevice((IDXGIAdapter *)adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+            D3D11_SDK_VERSION, &s->device, NULL, &s->context);
     RELEASE(adapter);
     ID3D10Multithread *threads = NULL; // the encoder uses the card from its own threads
     if (SUCCEEDED(hr)) hr = ID3D11Device_QueryInterface(s->device, &IID_ID3D10Multithread, (void **)&threads);
     if (SUCCEEDED(hr)) ID3D10Multithread_SetMultithreadProtected(threads, TRUE);
     RELEASE(threads);
-    if (SUCCEEDED(hr)) hr = ID3D11Device_QueryInterface(s->device, &IID_ID3D11VideoDevice, (void **)&s->video);
-    if (SUCCEEDED(hr)) hr = ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11VideoContext, (void **)&s->scaling);
+    IDXGIDevice *queue = NULL; // a game that keeps the card busy shouldn't make the TV stutter
+    if (SUCCEEDED(hr) && SUCCEEDED(ID3D11Device_QueryInterface(s->device, &IID_IDXGIDevice, (void **)&queue)))
+        IDXGIDevice_SetGPUThreadPriority(queue, 7);
+    RELEASE(queue);
+    if (SUCCEEDED(hr) && SUCCEEDED(ID3D11Device_QueryInterface(s->device, &IID_ID3D11VideoDevice, (void **)&s->video)))
+        hr = ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11VideoContext, (void **)&s->scaling);
     if (SUCCEEDED(hr)) hr = dt_card_start(s);
     return hr;
 }
@@ -140,6 +169,9 @@ static HRESULT dt_card_open(DTScreen *s) {
 static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
     HRESULT hr = S_OK;
     if (!s->copy) {
+        DWORD tick = GetTickCount() | 1;
+        if (s->tried && tick - s->tried < DT_TRY_EVERY) return S_OK;
+        s->tried = tick;
         hr = dt_card_start(s);
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return hr;
         // Windows hides the screen while it asks for permission or is locked.
@@ -163,6 +195,7 @@ static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
         dt_card_stop(s); // start over next time
         return S_OK;
     }
+    s->shown = info.LastPresentTime.QuadPart;
     if (info.LastMouseUpdateTime.QuadPart) {
         s->pointer = info.PointerPosition.Visible; // otherwise Windows has drawn it already
         *changed = TRUE;
@@ -179,8 +212,13 @@ static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
     }
     RELEASE(resource);
     IDXGIOutputDuplication_ReleaseFrame(s->copy);
-    if (FAILED(hr) || !*changed) return hr;
+    s->undrawn |= *changed;
+    return hr;
+}
 
+void dt_screen_draw(DTScreen *s) {
+    if (!s->undrawn || !s->copy) return;
+    s->undrawn = FALSE;
     ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource *)s->drawn, (ID3D11Resource *)s->clean);
     IDXGISurface1 *surface = NULL;
     HDC dc;
@@ -192,7 +230,6 @@ static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
         IDXGISurface1_ReleaseDC(surface, NULL);
     }
     RELEASE(surface);
-    return S_OK;
 }
 
 HRESULT dt_screen_texture(DTScreen *s, ID3D11Texture2D *to, UINT index) {
@@ -214,8 +251,37 @@ HRESULT dt_screen_texture(DTScreen *s, ID3D11Texture2D *to, UINT index) {
     return hr;
 }
 
+// Resizes a picture of the screen on the processor.
+static void dt_shrink(DTScreen *s, const BYTE *picture, int sw, int sh, BYTE *nv12) {
+    if (sw == 2 * s->width && sh == 2 * s->height) { // much quicker, and common
+        dt_half(picture, s->resized, s->width, s->height);
+        picture = s->resized;
+    } else if (sw != s->width || sh != s->height) {
+        RECT fit = dt_fit(sw, sh, s->width, s->height);
+        dt_resize(picture, sw, sh, s->resized + ((size_t)fit.top * s->width + fit.left) * 4,
+            fit.right - fit.left, fit.bottom - fit.top, (size_t)s->width * 4, s->room);
+        picture = s->resized;
+    }
+    dt_nv12(picture, s->width, s->height, nv12);
+}
+
 static HRESULT dt_card_memory(DTScreen *s, BYTE *nv12) {
     HRESULT hr = S_OK;
+    if (!s->video) {
+        if (!s->readable) return S_FALSE;
+        ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource *)s->readable, (ID3D11Resource *)s->drawn);
+        D3D11_MAPPED_SUBRESOURCE map;
+        hr = ID3D11DeviceContext_Map(s->context, (ID3D11Resource *)s->readable, 0, D3D11_MAP_READ, 0, &map);
+        if (FAILED(hr)) return hr;
+        const BYTE *picture = map.pData;
+        if (map.RowPitch != (UINT)s->sw * 4) {
+            for (int y = 0; y < s->sh; y++) memcpy(s->flat + (size_t)y * s->sw * 4, picture + (size_t)y * map.RowPitch, (size_t)s->sw * 4);
+            picture = s->flat;
+        }
+        dt_shrink(s, picture, s->sw, s->sh, nv12);
+        ID3D11DeviceContext_Unmap(s->context, (ID3D11Resource *)s->readable, 0);
+        return S_OK;
+    }
     if (!s->small) {
         D3D11_TEXTURE2D_DESC desc = {
             .Width = s->width, .Height = s->height, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_NV12,
@@ -269,7 +335,8 @@ static void dt_gdi_close(DTScreen *s) {
     s->screen = NULL;
     free(s->resized);
     free(s->room);
-    s->resized = NULL;
+    free(s->flat);
+    s->resized = s->flat = NULL;
     s->room = NULL;
 }
 
@@ -278,9 +345,7 @@ static HRESULT dt_gdi_open(DTScreen *s, int sw, int sh) {
     s->screen = GetDC(NULL);
     HRESULT hr = s->screen ? dt_bitmap_open(&s->now, s->screen, sw, sh) : E_FAIL;
     if (SUCCEEDED(hr)) hr = dt_bitmap_open(&s->before, s->screen, sw, sh);
-    s->resized = calloc(s->width * s->height, 4);
-    s->room = malloc(dt_resize_room(sw, s->width));
-    if (SUCCEEDED(hr) && (!s->resized || !s->room)) hr = E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) hr = dt_resize_ready(s, sw, sh);
     s->first = TRUE;
     return hr;
 }
@@ -307,21 +372,6 @@ static HRESULT dt_gdi_grab(DTScreen *s, BOOL *changed) {
     return S_OK;
 }
 
-static void dt_gdi_memory(DTScreen *s, BYTE *nv12) {
-    const BYTE *picture = s->now.pixels;
-    int sw = s->now.width, sh = s->now.height;
-    if (sw == 2 * s->width && sh == 2 * s->height) { // much quicker, and common
-        dt_half(picture, s->resized, s->width, s->height);
-        picture = s->resized;
-    } else if (sw != s->width || sh != s->height) {
-        RECT fit = dt_fit(sw, sh, s->width, s->height);
-        dt_resize(picture, sw, sh, s->resized + ((size_t)fit.top * s->width + fit.left) * 4,
-            fit.right - fit.left, fit.bottom - fit.top, (size_t)s->width * 4, s->room);
-        picture = s->resized;
-    }
-    dt_nv12(picture, s->width, s->height, nv12);
-}
-
 // ---- either way ----
 
 HRESULT dt_screen_open(DTScreen *s, BOOL card, int width, int height) {
@@ -344,12 +394,13 @@ void dt_screen_close(DTScreen *s) {
 
 HRESULT dt_screen_grab(DTScreen *s, BOOL *changed) {
     *changed = FALSE;
+    s->shown = 0;
     return s->device ? dt_card_grab(s, changed) : dt_gdi_grab(s, changed);
 }
 
 HRESULT dt_screen_memory(DTScreen *s, BYTE *nv12) {
     if (s->device) return dt_card_memory(s, nv12);
     if (!s->now.pixels) return S_FALSE;
-    dt_gdi_memory(s, nv12);
+    dt_shrink(s, s->now.pixels, s->now.width, s->now.height, nv12);
     return S_OK;
 }

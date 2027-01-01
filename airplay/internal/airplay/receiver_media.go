@@ -266,6 +266,8 @@ func (c *phoneCall) watch(conn net.Conn, open cipher.Stream) error {
 		switch head[4] {
 		case 0:
 			open.XORKeyStream(data, data)
+			at := binary.LittleEndian.Uint64(head[8:])
+			part.At = time.Duration(at>>32)*time.Second + time.Duration(at&0xffffffff*uint64(time.Second)>>32)
 		case 1:
 			if size < 8 || data[0] != 1 {
 				return errors.New("not H.264")
@@ -283,7 +285,7 @@ func (c *phoneCall) watch(conn net.Conn, open cipher.Stream) error {
 // ---------- the sound ----------
 
 // How many packets to wait for a late one. Each is 11 ms of sound.
-const soundPatience = 6
+const soundPatience = 4
 
 type phoneSound struct {
 	open cipher.Block
@@ -297,7 +299,6 @@ type phoneSound struct {
 	next    uint16
 	early   map[uint16][]byte
 	volume  float64
-	silence [2 * eldFrame]int16
 }
 
 func (c *phoneCall) startSound(s phoneStream) (dict, error) {
@@ -397,20 +398,27 @@ func (p *phoneSound) packet(b []byte) {
 }
 
 func (p *phoneSound) sound(payload []byte) {
-	if len(payload) <= 4 { // lost, or marked as silent
-		p.play(p.silence[:])
+	switch {
+	case len(payload) == 0: // lost
+		p.out(p.decoder.guess())
+		return
+	case len(payload) <= 4: // marked as silent
+		p.out(p.decoder.silence())
 		return
 	}
 	whole := len(payload) / aes.BlockSize * aes.BlockSize // the rest isn't encrypted
 	cipher.NewCBCDecrypter(p.open, p.iv).CryptBlocks(payload[:whole], payload[:whole])
 	samples, err := p.decoder.decode(payload)
 	if err != nil {
-		p.play(p.silence[:])
-		return
+		samples = p.decoder.guess()
 	}
+	p.out(samples)
+}
+
+func (p *phoneSound) out(samples []int16) {
 	if p.volume < 1 {
 		for i, v := range samples {
-			samples[i] = int16(float64(v) * p.volume)
+			samples[i] = int16(math.Round(float64(v) * p.volume))
 		}
 	}
 	p.play(samples)

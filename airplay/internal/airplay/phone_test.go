@@ -422,3 +422,110 @@ func TestPhone(t *testing.T) {
 	p.rtsp("TEARDOWN", dict{})
 	io.Copy(io.Discard, p.c.conn)
 }
+
+// A lost packet of sound must not make a click.
+func TestLostSound(t *testing.T) {
+	frames := soundFrames()
+	step := func(lose int) (most int) {
+		var d eldDecoder
+		last := 0
+		for i, f := range frames {
+			out := d.guess
+			if i != lose {
+				out = func() []int16 { s, err := d.decode(f); mustDo(t, err); return s }
+			}
+			for n, v := range out() {
+				if n%2 == 0 {
+					most = max(most, int(v)-last, last-int(v))
+					last = int(v)
+				}
+			}
+		}
+		return most
+	}
+	whole := step(-1)
+	for lose := 5; lose < len(frames)-5; lose += 3 {
+		if got := step(lose); got > whole*3/2 {
+			t.Errorf("without packet %d, samples jump by %d instead of %d", lose, got, whole)
+		}
+	}
+}
+
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The sending half of Ferry must get along with the receiving half.
+func TestSendScreen(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	got := make(chan ScreenPart, 100)
+	r := &Receiver{Name: "Test TV", Key: key, Begin: func(string, func()) {}, End: func() {}, Sound: func([]int16) {},
+		Picture: func(p ScreenPart) error { got <- p; return nil }}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	mustDo(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Serve(ctx, l, false)
+
+	c := NewAirPlayClient("127.0.0.1", l.Addr().(*net.TCPAddr).Port)
+	defer c.Close()
+	mustDo(t, c.Connect(ctx))
+	_, err = c.GetInfo()
+	mustDo(t, err)
+	mustDo(t, c.Pair(ctx))
+	mustDo(t, c.FairPlaySetup(ctx))
+	rate := 0
+	s, err := c.SetupMirror(ctx, false, func(w, h, fps int) error {
+		c.info.Formats.Screen = soundAACELD // the receiver takes only the kind that Ferry doesn't send
+		rate = fps
+		return nil
+	})
+	mustDo(t, err)
+	defer s.Close()
+	if rate != 60 {
+		t.Errorf("%d pictures a second", rate)
+	}
+
+	v := &Video{width: 498, height: 1080, pictures: make(chan *picture, pictureQueue), free: make(chan *picture, pictureQueue+2),
+		ready: make(chan struct{}), done: make(chan struct{})}
+	v.kbps.Store(8000)
+	over := make(chan error)
+	go func() { over <- s.StreamVideo(ctx, v) }()
+	for !v.live.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	b, _ := testdata.ReadFile("testdata/portrait.h264")
+	var head []byte
+	began, sent := time.Now(), 0
+	units(b, func(unit []byte) {
+		unit = bytes.TrimRight(unit, "\x00")
+		head = append(append(head, 0, 0, 0, 1), unit...)
+		if k := unit[0] & 31; k == 1 || k == 5 {
+			v.deliver(ctx, head, nil, began.Add(time.Duration(sent)*time.Second/60))
+			head, sent = nil, sent+1
+		}
+	})
+	want := clip("portrait")
+	var last time.Duration
+	for i, w := range want {
+		select {
+		case p := <-got:
+			if p.Settings != w.settings || !w.settings && !bytes.Equal(p.Data[len(p.Data)-len(w.data):], w.data) {
+				t.Fatalf("picture %d of %d is different", i, len(want))
+			}
+			if !p.Settings {
+				if last > 0 && (p.At-last-time.Second/60).Abs() > 3*time.Millisecond {
+					t.Errorf("picture %d comes %v after the one before", i, p.At-last)
+				}
+				last = p.At
+			}
+		case err := <-over:
+			t.Fatal("it stopped: ", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d arrived", i, len(want))
+		}
+	}
+}
