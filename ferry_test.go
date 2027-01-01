@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"image"
 	"image/jpeg"
 	"io"
@@ -171,6 +172,24 @@ func TestPackedConverter(t *testing.T) {
 	}
 	if b, err := io.ReadAll(r); err != nil || !bytes.HasPrefix(b, []byte("\x00asm")) {
 		t.Error(len(b), err)
+	}
+}
+
+// Ferry can be closed while a file arrives. Only its own leftovers may go.
+func TestUnfinished(t *testing.T) {
+	dir, start := t.TempDir(), time.Now()
+	old := start.Add(-time.Minute)
+	for name, at := range map[string]time.Time{"incoming-123.part": old, "incoming-456.part": start.Add(time.Second), "incoming-mine.part": old, "film.part": old} {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(p, nil, 0o600), os.Chtimes(p, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeUnfinished(dir, start)
+	for name, want := range map[string]bool{"incoming-123.part": false, "incoming-456.part": true, "incoming-mine.part": true, "film.part": true} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s is there: %v", name, err == nil)
+		}
 	}
 }
 

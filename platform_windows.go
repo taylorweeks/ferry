@@ -390,7 +390,7 @@ func closeTray() {
 }
 
 func put(dst []uint16, s string) {
-	src := syscall.StringToUTF16(strings.ReplaceAll(s, "\x00", ""))
+	src, _ := syscall.UTF16FromString(strings.ReplaceAll(s, "\x00", ""))
 	if len(src) > len(dst) {
 		src = src[:len(dst)]
 		src[len(src)-1] = 0

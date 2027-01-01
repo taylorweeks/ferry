@@ -40,7 +40,7 @@ func inOrder(sps []byte) []byte {
 	plain := bytes.ReplaceAll(sps, []byte{0, 0, 3}, []byte{0, 0})
 	r := &bitReader{data: plain}
 	skip := func(numbers int) {
-		for range numbers {
+		for i := 0; i < numbers && !r.over(); i++ { // a phone can claim billions
 			r.expGolomb()
 		}
 	}
@@ -132,7 +132,7 @@ func inOrder(sps []byte) []byte {
 				timed = true
 				count := r.expGolomb() + 1
 				r.bits(8)
-				for range count {
+				for i := 0; i < count && !r.over(); i++ {
 					skip(2)
 					r.bit()
 				}

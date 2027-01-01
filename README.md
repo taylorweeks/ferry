@@ -46,7 +46,7 @@ If something goes wrong, `%APPDATA%\Ferry\ferry.log` says what happened.
 
 ## Development
 
-You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
+You need Go 1.26 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
 
 Each push to `main` is built, tested and published by `.github/workflows/build.yml`.
 

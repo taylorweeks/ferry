@@ -33,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false }
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./... && go test -race ./...
       - run: gcc -O2 -o nv12 airplay/test/nv12_test.c && ./nv12
   release:

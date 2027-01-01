@@ -18,12 +18,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 )
 
 const thumbSide = 320 // the shorter side, in pixels
 
 var thumbSlots = make(chan struct{}, min(4, max(2, runtime.NumCPU()/2))) // big photos take memory, so a few at a time
+
+// bigTurn lets one huge picture in at a time: each can take half a gigabyte.
+var bigTurn sync.Mutex
+
+const bigPicture = 30_000_000 // pixels
 
 func thumbDir() string { return filepath.Join(dataDir(), "thumbs") }
 
@@ -78,6 +84,10 @@ func makeThumb(path string) ([]byte, error) {
 	}
 	if c.Width < 1 || c.Height < 1 || c.Width > 120_000_000/c.Height {
 		return nil, errors.New("picture is too big to preview")
+	}
+	if c.Width*c.Height > bigPicture {
+		bigTurn.Lock()
+		defer bigTurn.Unlock()
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err

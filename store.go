@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"ferry/airplay"
+	"ferry/keep"
 )
 
 type Config struct {
@@ -93,11 +94,7 @@ func oldFolder() string { return filepath.Join(downloadsDir(), "Ferry") }
 
 func saveConfig(c Config) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
-	p := filepath.Join(dataDir(), "config.json")
-	if err := os.WriteFile(p+".new", b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(p+".new", p)
+	return keep.File(filepath.Join(dataDir(), "config.json"), b)
 }
 
 // Item is one file or piece of text that crossed, or is waiting to.
@@ -412,6 +409,23 @@ func store(dir string, r io.Reader, want int64) (path string, n int64, err error
 		os.Remove(f.Name())
 	}
 	return f.Name(), n, err
+}
+
+var unfinished = regexp.MustCompile(`^incoming-\d+\.part$`)
+
+// removeUnfinished clears away what store was still writing when Ferry closed.
+func removeUnfinished(dir string, before time.Time) {
+	l, _ := os.ReadDir(dir)
+	for _, e := range l {
+		if !unfinished.MatchString(e.Name()) {
+			continue
+		}
+		if st, err := e.Info(); err == nil && st.Mode().IsRegular() && st.ModTime().Before(before) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				log.Print(err)
+			}
+		}
+	}
 }
 
 // save stores a finished file under its own name.
