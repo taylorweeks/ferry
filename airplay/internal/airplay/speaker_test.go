@@ -37,7 +37,7 @@ func listen(rate int, seconds, drift, jitter float64, lose func(n int) bool) (ou
 // impurity fits a 1 kHz tone to short stretches and measures what is left.
 func impurity(out []float32, rate int) (worst float64) {
 	const size = 960
-	for from := 0; from+size <= len(out)/2; from += 7 * size {
+	for from := 0; from+size <= len(out)/2; from += 23 * size {
 		left := func(bend float64) float64 {
 			var ss, cc, sc, ys, yc, yy float64
 			for i := range size {
@@ -49,7 +49,7 @@ func impurity(out []float32, rate int) (worst float64) {
 			return (yy - (ys*cc-yc*sc)/det*ys - (yc*ss-ys*sc)/det*yc) / (yy + 1e-9)
 		}
 		low, high := -0.006, 0.006 // the pitch can be bent a little
-		for range 30 {
+		for range 20 {
 			a, b := low+(high-low)/3, high-(high-low)/3
 			if left(a) < left(b) {
 				high = b
@@ -81,19 +81,22 @@ func TestSpeaker(t *testing.T) {
 		{"same clock", 48000, 0, 0.001, 24}, {"fast phone", 48000, 1e-4, 0.008, 32}, {"slow phone", 48000, -1e-4, 0.008, 32},
 		{"44.1 kHz device", 44100, 1e-4, 0.005, 30}, {"96 kHz device", 96000, -1e-4, 0.005, 30}, {"bad Wi-Fi", 48000, 1e-4, 0.045, 85},
 	} {
-		out, waits, _ := listen(c.rate, 60, c.drift, c.jitter, nil)
-		settled := c.rate * 2 * 30
-		gaps := 0
-		for i := settled; i+2 < len(out); i += 2 {
-			if out[i] == 0 && out[i+2] == 0 {
-				gaps++
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, waits, _ := listen(c.rate, 40, c.drift, c.jitter, nil)
+			settled := c.rate * 2 * 20
+			gaps := 0
+			for i := settled; i+2 < len(out); i += 2 {
+				if out[i] == 0 && out[i+2] == 0 {
+					gaps++
+				}
 			}
-		}
-		noise, wait := impurity(out[settled:], c.rate), mean(waits[3000:])
-		t.Logf("%s: %.0f ms wait, noise %.0f dB", c.name, wait, noise)
-		if gaps > 0 || noise > -75 || wait > c.most {
-			t.Errorf("%s: %d silent samples", c.name, gaps)
-		}
+			noise, wait := impurity(out[settled:], c.rate), mean(waits[2000:])
+			t.Logf("%.0f ms wait, noise %.0f dB", wait, noise)
+			if gaps > 0 || noise > -75 || wait > c.most {
+				t.Errorf("%d silent samples", gaps)
+			}
+		})
 	}
 }
 

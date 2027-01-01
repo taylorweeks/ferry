@@ -53,6 +53,7 @@ type Video struct {
 	err      error
 
 	live, wantKey atomic.Bool
+	keyless       bool // a key picture was asked for and hasn't come; only capture uses it
 	kbps          atomic.Int32
 
 	sps, pps, config []byte
@@ -160,6 +161,7 @@ func (v *Video) deliver(ctx context.Context, encoded, header []byte, at time.Tim
 		p.buf = append(binary.BigEndian.AppendUint32(p.buf, uint32(len(unit))), unit...)
 	})
 	if p.key {
+		v.keyless = false
 		if v.sps == nil || v.pps == nil {
 			units(header, func(unit []byte) { v.settings(unit) })
 		}
@@ -229,8 +231,8 @@ func (r *rate) wrote(bytes int, took time.Duration, now time.Time) bool {
 
 // StreamVideo sends pictures until ctx, the capture or the connection ends.
 func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
-	v.wantKey.Store(true)
 	v.live.Store(true)
+	v.wantKey.Store(true)
 	kbps := int(v.kbps.Load())
 	speed := rate{most: kbps, now: kbps}
 	var config []byte
@@ -247,6 +249,7 @@ func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
 		}
 		if config == nil && p.config == nil {
 			v.recycle(p) // a TV can only start from a key picture
+			v.wantKey.Store(true)
 			continue
 		}
 		stamp, timeline, err := s.pictureTime(p.at)

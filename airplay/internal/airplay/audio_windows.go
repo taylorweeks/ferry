@@ -41,7 +41,7 @@ var errMoved = errors.New("the sound moved to another device")
 // capture reads what the PC is playing and calls started once that works. It
 // follows the sound when headphones are plugged in, for example.
 func (a *AudioCapture) capture(ctx context.Context, started func()) error {
-	ready := false
+	ready, last := false, ""
 	for {
 		err := a.captureFrom(ctx, func() {
 			if !ready {
@@ -53,7 +53,10 @@ func (a *AudioCapture) capture(ctx context.Context, started func()) error {
 			return err
 		}
 		if !errors.Is(err, errMoved) {
-			log.Print("sound: ", err)
+			if err.Error() != last { // it can take a while, so say it once
+				last = err.Error()
+				log.Print("sound: ", err)
+			}
 			sleep(ctx, soundReturn)
 		}
 	}

@@ -80,7 +80,6 @@ func keepAwake() {
 	go func() {
 		runtime.LockOSThread() // the setting belongs to this thread
 		pThreadState.Call(0x80000000 | 1 | 2)
-		pSetProcessInfo = kernel32.NewProc("SetProcessInformation")
 		select {}
 	}()
 }

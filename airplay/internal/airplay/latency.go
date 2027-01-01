@@ -26,6 +26,10 @@ const (
 	leastVideoLead  = 55 * time.Millisecond
 	mostVideoLead   = 150 * time.Millisecond
 	videoLeadEvery  = 5 * time.Second
+
+	// Some encoders keep a picture until the next one, so on a still screen it
+	// can be this old. That says nothing about the network.
+	oldPicture = 250 * time.Millisecond
 )
 
 // How much the sound's lead can be shortened, in steps. On Wi-Fi it starts
@@ -52,6 +56,9 @@ type pictureLead struct {
 
 // sent notes that a picture was this old when it had been sent.
 func (l *pictureLead) sent(age time.Duration, now time.Time) {
+	if age > oldPicture {
+		return
+	}
 	need := min(max(age+l.trip, leastVideoLead), mostVideoLead)
 	l.worst = max(l.worst, need)
 	if need > l.now { // one slow picture shouldn't decide everything

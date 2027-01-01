@@ -46,6 +46,9 @@ func prefer(conn syscall.Conn, to *net.UDPAddr) {
 			} else {
 				a := windows.RawSockaddrInet6{Family: windows.AF_INET6, Addr: [16]byte(to.IP.To16())}
 				a.Port = uint16(to.Port)<<8 | uint16(to.Port)>>8
+				if card, err := net.InterfaceByName(to.Zone); err == nil {
+					a.Scope_id = uint32(card.Index)
+				}
 				address = unsafe.Pointer(&a)
 			}
 		}

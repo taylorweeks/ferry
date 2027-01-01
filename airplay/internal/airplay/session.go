@@ -106,7 +106,11 @@ func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepar
 	if onWiFi(local) {
 		audioHold, videoHold, trip = audioLeadWiFi, videoLeadWiFi, pictureTripWiFi
 	}
-	ports, err := consecutivePorts(3)
+	network := "udp"
+	if local.To4() != nil {
+		network = "udp4" // or Windows won't give the sound priority
+	}
+	ports, err := consecutivePorts(network, 3)
 	if err != nil {
 		return nil, err
 	}
@@ -550,14 +554,14 @@ func (s *MirrorSession) closePorts() {
 func portOf(conn net.PacketConn) int { return conn.LocalAddr().(*net.UDPAddr).Port }
 
 // consecutivePorts opens UDP ports that follow each other, as TVs expect.
-func consecutivePorts(count int) ([]net.PacketConn, error) {
+func consecutivePorts(network string, count int) ([]net.PacketConn, error) {
 	var err error
 	for range 20 {
 		var ports []net.PacketConn
 		next := 0
 		for len(ports) < count {
 			var port net.PacketConn
-			if port, err = net.ListenPacket("udp", fmt.Sprintf(":%d", next)); err != nil {
+			if port, err = net.ListenPacket(network, fmt.Sprintf(":%d", next)); err != nil {
 				break
 			}
 			ports = append(ports, port)

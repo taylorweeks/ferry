@@ -109,7 +109,7 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 	C.dt_urgent()
 
 	origin := time.Now().Add(-oldest) // encoders don't like times below zero
-	var base time.Duration // turns the encoder's times into ours
+	var base time.Duration            // turns the encoder's times into ours
 	var stuck time.Time
 	made := 0
 	// collect passes on the pictures that the encoder has finished.
@@ -250,7 +250,7 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 			}
 		}
 		key := v.wantKey.Swap(false) || n%gop == 0
-		if !key && !owed && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {
+		if !key && !owed && !v.keyless && now.Sub(changed) > settle && now.Sub(sent) < stillEvery {
 			continue
 		}
 		if key {
@@ -270,6 +270,7 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 				v.wantKey.Store(true)
 			}
 			if status == 2 && made > 0 { // Windows is hiding the screen
+				stuck = time.Time{}
 				continue
 			}
 		} else {
@@ -278,6 +279,7 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 			}
 			n++
 			sent, last = now, l.at
+			v.keyless = v.keyless || key
 		}
 		if stuck.IsZero() {
 			stuck = now

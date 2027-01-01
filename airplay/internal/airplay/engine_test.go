@@ -277,8 +277,11 @@ func TestPictureLead(t *testing.T) {
 	if got := send(50*time.Millisecond, 1); got != 110*time.Millisecond {
 		t.Errorf("a slow PC: %v", got)
 	}
-	if got := send(time.Second, 1); got != mostVideoLead {
-		t.Errorf("a stuck network: %v", got)
+	if got := send(time.Second, 1); got != 110*time.Millisecond {
+		t.Errorf("pictures that the encoder kept: %v", got)
+	}
+	if got := send(200*time.Millisecond, 1); got != mostVideoLead {
+		t.Errorf("a bad network: %v", got)
 	}
 	if got := send(0, 60); got != pictureTripWiFi {
 		t.Errorf("after all that: %v", got)
@@ -294,7 +297,7 @@ func TestPace(t *testing.T) {
 	}{
 		{60, 60, 600, 600, 2 * time.Millisecond}, {59, 60, 589, 590, 2 * time.Millisecond}, {30, 60, 300, 300, 2 * time.Millisecond},
 		{24, 60, 240, 240, 2 * time.Millisecond}, {144, 60, 590, 611, 7 * time.Millisecond}, {240, 60, 590, 611, 5 * time.Millisecond},
-		{75, 60, 590, 611, 14 * time.Millisecond}, {60, 30, 295, 306, 17 * time.Millisecond},
+		{75, 60, 590, 611, 14 * time.Millisecond}, {60, 30, 299, 301, 17 * time.Millisecond},
 	} {
 		p := newPace(c.fps)
 		start := time.Now()
@@ -311,6 +314,9 @@ func TestPace(t *testing.T) {
 				continue
 			}
 			longest = max(longest, at-time.Duration(drawn)*every)
+			if c.screen%c.fps == 0 && c.screen <= 60 && seen >= 0 && drawn-seen != c.screen/c.fps {
+				t.Errorf("a %d Hz screen at %d: uneven after %v", c.screen, c.fps, at)
+			}
 			seen = drawn
 			taken++
 			p.took(now)

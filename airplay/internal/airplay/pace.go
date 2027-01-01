@@ -9,8 +9,13 @@ type pace struct {
 	due   time.Time
 }
 
-// newPace allows a little more than fps pictures, since screens aren't exact.
-func newPace(fps int) pace { return pace{every: time.Second * 985 / 1000 / time.Duration(fps)} }
+func newPace(fps int) pace {
+	p := pace{every: time.Second / time.Duration(fps)}
+	if fps > 30 { // as often as most screens draw, which are never exact
+		p.every = p.every * 985 / 1000
+	}
+	return p
+}
 
 // early is how far ahead of its time a picture can be.
 func (p *pace) early() time.Duration { return p.every / 4 }
