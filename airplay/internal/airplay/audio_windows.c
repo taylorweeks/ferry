@@ -198,7 +198,7 @@ typedef struct DTPlayback {
     IAudioClient *client;
     IAudioRenderClient *writer;
     HANDLE ready, task;
-    UINT32 room;
+    UINT32 room; // how much may wait in Windows
     LPWSTR device;
 } DTPlayback;
 
@@ -218,7 +218,7 @@ int dt_playback_moved(DTPlayback *p) { return dt_output_moved(p->device); }
 
 // Opens the speakers for stereo floats at their own rate, with as little
 // waiting in Windows as it allows.
-DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate) {
+DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate, int *size) {
     *stage = "initialize Windows COM";
     *status = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(*status)) return NULL;
@@ -242,6 +242,12 @@ DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate) {
     }
     CoTaskMemFree(mix);
     if (SUCCEEDED(hr)) hr = IAudioClient_GetBufferSize(p->client, &p->room);
+    REFERENCE_TIME period;
+    if (SUCCEEDED(hr) && SUCCEEDED(IAudioClient_GetDevicePeriod(p->client, &period, NULL))) {
+        *size = p->room;
+        UINT32 enough = (UINT32)(period * 2 * *rate / 10000000); // it takes one of them at a time
+        if (enough && enough < p->room) p->room = enough;
+    }
     if (SUCCEEDED(hr) && !(p->ready = CreateEventW(NULL, FALSE, FALSE, NULL))) hr = HRESULT_FROM_WIN32(GetLastError());
     if (SUCCEEDED(hr)) hr = IAudioClient_SetEventHandle(p->client, p->ready);
     if (SUCCEEDED(hr)) hr = IAudioClient_GetService(p->client, &IID_IAudioRenderClient, (void **)&p->writer);

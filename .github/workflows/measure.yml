@@ -30,4 +30,4 @@ jobs:
           Start-Service AudioEndpointBuilder; Start-Service audiosrv
           Start-Sleep 4
           Get-CimInstance Win32_SoundDevice | ForEach-Object { "sound device: " + $_.Name + " " + $_.Status }
-      - run: CGO_ENABLED=1 MEASURE=1 go test -count=1 -run 'TestSound$|TestSoundMoves|TestSendScreen' -v ./airplay/internal/airplay
+      - run: CGO_ENABLED=1 MEASURE=1 go test -count=1 -run 'TestMeasure|TestSound$|TestSoundMoves|TestSendScreen' -v ./airplay/internal/airplay

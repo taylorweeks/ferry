@@ -108,7 +108,7 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 	defer C.dt_video_close(enc)
 	C.dt_urgent()
 
-	origin := time.Now()
+	origin := time.Now().Add(-oldest) // encoders don't like times below zero
 	var base time.Duration // turns the encoder's times into ours
 	var stuck time.Time
 	made := 0

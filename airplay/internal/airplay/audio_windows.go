@@ -10,7 +10,7 @@ int32_t dt_loopback_pull(DTLoopback *capture, const void **bytes, int *size,
 void dt_loopback_close(DTLoopback *capture);
 int dt_loopback_moved(DTLoopback *capture);
 typedef struct DTPlayback DTPlayback;
-DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate);
+DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate, int *size);
 int32_t dt_playback_wait(DTPlayback *p, float **to, int *frames);
 int32_t dt_playback_done(DTPlayback *p, int frames);
 int dt_playback_moved(DTPlayback *p);
@@ -158,12 +158,13 @@ func (s *Speaker) playOn() error {
 	defer runtime.UnlockOSThread()
 	var status C.int32_t
 	var stage *C.char
-	var rate C.int
-	out := C.dt_playback_open(&status, &stage, &rate)
+	var rate, size C.int
+	out := C.dt_playback_open(&status, &stage, &rate, &size)
 	if out == nil {
 		return hresult(C.GoString(stage), status)
 	}
 	defer C.dt_playback_close(out)
+	log.Printf("speaker at %d Hz, with room for %d ms", rate, size*1000/rate)
 	for look := time.Now().Add(movedEvery); ; {
 		select {
 		case <-s.stop:

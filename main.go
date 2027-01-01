@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.7"
+	version   = "3.8"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )

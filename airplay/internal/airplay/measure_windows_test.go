@@ -154,13 +154,13 @@ func TestSoundMoves(t *testing.T) {
 		}
 	}
 	t.Logf("before: %d blocks with sound", heard(3*time.Second))
-	device := func(what string) {
-		out, err := exec.Command("powershell", "-NoProfile", "-Command", "Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*VB-Audio*' | "+what+"-PnpDevice -Confirm:$false").CombinedOutput()
+	service := func(what string) {
+		out, err := exec.Command("net", what, "audiosrv", "/y").CombinedOutput()
 		t.Logf("%s: %v %s", what, err, out)
 	}
-	device("Disable")
-	t.Logf("without a device: %d", heard(2*time.Second))
-	device("Enable")
+	service("stop")
+	t.Logf("without sound in Windows: %d", heard(2*time.Second))
+	service("start")
 	heard(3 * time.Second)
 	after := heard(3 * time.Second)
 	t.Logf("after: %d", after)

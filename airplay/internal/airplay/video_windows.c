@@ -290,10 +290,6 @@ static HRESULT dt_picture(DTVideo *v, IMFMediaBuffer **buffer) {
 int32_t dt_video_grab(DTVideo *v, int *changed, int64_t *age) {
     BOOL different;
     HRESULT hr = dt_screen_grab(&v->screen, &different);
-    LARGE_INTEGER now, second;
-    *age = 0;
-    if (v->screen.shown && QueryPerformanceCounter(&now) && QueryPerformanceFrequency(&second))
-        *age = (now.QuadPart - v->screen.shown) * 10000000 / second.QuadPart;
     different |= v->missed;
     if (hr == S_OK && different && !v->manager) {
         IMFMediaBuffer *next = NULL;
@@ -313,6 +309,10 @@ int32_t dt_video_grab(DTVideo *v, int *changed, int64_t *age) {
         different = !v->missed;
     }
     *changed = different;
+    LARGE_INTEGER now, second;
+    *age = 0;
+    if (v->screen.shown && QueryPerformanceCounter(&now) && QueryPerformanceFrequency(&second))
+        *age = (now.QuadPart - v->screen.shown) * 10000000 / second.QuadPart;
     return hr;
 }
 
