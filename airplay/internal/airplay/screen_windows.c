@@ -212,8 +212,13 @@ static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
     }
     RELEASE(resource);
     IDXGIOutputDuplication_ReleaseFrame(s->copy);
-    if (FAILED(hr) || !*changed) return hr;
+    s->undrawn |= *changed;
+    return hr;
+}
 
+void dt_screen_draw(DTScreen *s) {
+    if (!s->undrawn || !s->copy) return;
+    s->undrawn = FALSE;
     ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource *)s->drawn, (ID3D11Resource *)s->clean);
     IDXGISurface1 *surface = NULL;
     HDC dc;
@@ -225,7 +230,6 @@ static HRESULT dt_card_grab(DTScreen *s, BOOL *changed) {
         IDXGISurface1_ReleaseDC(surface, NULL);
     }
     RELEASE(surface);
-    return S_OK;
 }
 
 HRESULT dt_screen_texture(DTScreen *s, ID3D11Texture2D *to, UINT index) {

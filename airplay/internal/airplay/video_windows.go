@@ -8,6 +8,7 @@ DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, in
 	int32_t *status, const char **stage);
 void dt_video_close(DTVideo *video);
 int32_t dt_video_grab(DTVideo *video, int *changed, int64_t *age);
+int32_t dt_video_draw(DTVideo *video);
 int32_t dt_video_input(DTVideo *video, int64_t pts, int64_t duration);
 int32_t dt_video_output(DTVideo *video, const void **data, uint32_t *size, int64_t *pts,
 	const void **config, uint32_t *config_size);
@@ -145,11 +146,12 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 
 	ctx, stop := context.WithCancel(ctx)
 	p := newPace(v.fps)
-	var moved time.Time // when the screen last changed
+	var drawn time.Time // what was read last
+	fresh := false      // and not used yet
 	// read waits for the next picture. It also returns without a new one, when
-	// one is late. meanwhile runs while it waits.
+	// the screen doesn't change. meanwhile runs while it waits.
 	read := func(meanwhile func() error) (l look, err error) {
-		for {
+		for ; ; time.Sleep(lookEvery) {
 			if err := ctx.Err(); err != nil {
 				return l, err
 			}
@@ -157,28 +159,36 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 				return l, err
 			}
 			now := time.Now()
-			if wait := p.wait(now); wait > 0 {
-				time.Sleep(min(wait, lookEvery))
-				continue
+			if w.read == 0 && !p.welcome(now) {
+				continue // this way is too much work to do it more often
 			}
 			var changed C.int
 			var age C.int64_t
-			l.status = C.dt_video_grab(enc, &changed, &age)
-			l.changed = changed != 0
-			if l.changed || l.status < 0 || w.read == 0 || p.late(now) {
-				if l.at = now; l.changed {
-					moved = now
-					if drawn := time.Duration(age) * mfTick; drawn > 0 && drawn < oldest {
-						l.at = time.Now().Add(-drawn)
-					}
-				}
-				p.took(now)
+			if l.status = C.dt_video_grab(enc, &changed, &age); l.status < 0 {
 				return l, nil
 			}
-			if now.Sub(moved) > time.Second {
-				time.Sleep(lookStill)
-			} else {
-				time.Sleep(lookEvery)
+			if changed != 0 {
+				fresh, drawn = true, now
+				if age := time.Duration(age) * mfTick; age > 0 && age < oldest {
+					drawn = time.Now().Add(-age)
+				}
+			}
+			now = time.Now()
+			if fresh && (w.read == 0 || p.welcome(drawn) || p.overdue(now)) {
+				if l.status = C.dt_video_draw(enc); l.status == 1 {
+					continue
+				}
+				fresh, l.at, l.changed = false, drawn, true
+				p.took(drawn)
+				return l, nil
+			}
+			if !fresh && p.late(now) {
+				l.at = now
+				p.repeated(now)
+				return l, nil
+			}
+			if now.Sub(drawn) > time.Second {
+				time.Sleep(lookStill - lookEvery)
 			}
 		}
 	}

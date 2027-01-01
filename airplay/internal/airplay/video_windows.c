@@ -62,7 +62,6 @@ typedef struct {
     IMFMediaBuffer *pictures[DT_PICTURES];
     IMFMediaBuffer *picture; // the latest of them
     SRWLOCK turn;            // for picture
-    BOOL missed;             // a change that found no free picture
 
     BYTE *encoded;
     size_t capacity;
@@ -290,29 +289,31 @@ static HRESULT dt_picture(DTVideo *v, IMFMediaBuffer **buffer) {
 int32_t dt_video_grab(DTVideo *v, int *changed, int64_t *age) {
     BOOL different;
     HRESULT hr = dt_screen_grab(&v->screen, &different);
-    different |= v->missed;
-    if (hr == S_OK && different && !v->manager) {
-        IMFMediaBuffer *next = NULL;
-        BYTE *data;
-        hr = dt_picture(v, &next);
-        if (hr == S_OK) hr = IMFMediaBuffer_Lock(next, &data, NULL, NULL);
-        if (hr == S_OK) {
-            hr = dt_screen_memory(&v->screen, data);
-            IMFMediaBuffer_Unlock(next);
-        }
-        if (hr == S_OK) {
-            AcquireSRWLockExclusive(&v->turn);
-            v->picture = next;
-            ReleaseSRWLockExclusive(&v->turn);
-        }
-        v->missed = hr != S_OK;
-        different = !v->missed;
-    }
-    *changed = different;
     LARGE_INTEGER now, second;
+    *changed = different;
     *age = 0;
     if (v->screen.shown && QueryPerformanceCounter(&now) && QueryPerformanceFrequency(&second))
         *age = (now.QuadPart - v->screen.shown) * 10000000 / second.QuadPart;
+    return hr;
+}
+
+// Makes a picture of what was read, for dt_video_input. Returns 1 if there is no
+// room for it yet.
+int32_t dt_video_draw(DTVideo *v) {
+    dt_screen_draw(&v->screen);
+    if (v->manager) return S_OK;
+    IMFMediaBuffer *next = NULL;
+    BYTE *data;
+    HRESULT hr = dt_picture(v, &next);
+    if (hr == S_OK) hr = IMFMediaBuffer_Lock(next, &data, NULL, NULL);
+    if (hr != S_OK) return hr;
+    hr = dt_screen_memory(&v->screen, data);
+    IMFMediaBuffer_Unlock(next);
+    if (hr == S_OK) {
+        AcquireSRWLockExclusive(&v->turn);
+        v->picture = next;
+        ReleaseSRWLockExclusive(&v->turn);
+    }
     return hr;
 }
 

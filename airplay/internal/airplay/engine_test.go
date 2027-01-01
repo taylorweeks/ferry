@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"math/rand/v2"
 	"net"
 	"testing"
 	"time"
@@ -289,40 +290,49 @@ func TestPictureLead(t *testing.T) {
 }
 
 // Every picture of a screen that isn't faster than fps must get through, and
-// quickly. A faster screen may not send more than that.
+// quickly. A faster screen may not send more than that, and the pictures must
+// stay even if the numbers allow it. Screens draw with some jitter.
 func TestPace(t *testing.T) {
+	const ms = time.Millisecond
 	for _, c := range []struct {
 		screen, fps, least, most int
 		wait                     time.Duration // at most, from drawn to read
+		even                     bool
 	}{
-		{60, 60, 600, 600, 2 * time.Millisecond}, {59, 60, 589, 590, 2 * time.Millisecond}, {30, 60, 300, 300, 2 * time.Millisecond},
-		{24, 60, 240, 240, 2 * time.Millisecond}, {144, 60, 590, 611, 7 * time.Millisecond}, {240, 60, 590, 611, 5 * time.Millisecond},
-		{75, 60, 590, 611, 14 * time.Millisecond}, {60, 30, 299, 301, 17 * time.Millisecond},
+		{60, 60, 599, 600, 2 * ms, true}, {59, 60, 589, 590, 2 * ms, true}, {64, 60, 590, 612, 18 * ms, false},
+		{30, 60, 299, 300, 2 * ms, true}, {24, 60, 239, 240, 2 * ms, true}, {120, 60, 598, 601, 2 * ms, true},
+		{144, 60, 570, 612, 2 * ms, false}, {240, 60, 590, 612, 2 * ms, false}, {75, 60, 590, 612, 16 * ms, false},
+		{60, 30, 299, 301, 2 * ms, true}, {120, 30, 298, 301, 2 * ms, false},
 	} {
+		chance := rand.New(rand.NewPCG(3, 4))
 		p := newPace(c.fps)
 		start := time.Now()
-		every := time.Second / time.Duration(c.screen)
-		seen, taken := -1, 0
-		var longest time.Duration
-		for at := time.Duration(0); at < 10*time.Second; at += time.Millisecond {
-			now := start.Add(at)
-			if p.wait(now) > 0 {
-				continue
-			}
-			drawn := int(at / every)
-			if drawn == seen {
-				continue
-			}
-			longest = max(longest, at-time.Duration(drawn)*every)
-			if c.screen%c.fps == 0 && c.screen <= 60 && seen >= 0 && drawn-seen != c.screen/c.fps {
-				t.Errorf("a %d Hz screen at %d: uneven after %v", c.screen, c.fps, at)
-			}
-			seen = drawn
-			taken++
-			p.took(now)
+		var drawn []time.Duration
+		for i := range 10 * c.screen {
+			drawn = append(drawn, time.Duration(i)*time.Second/time.Duration(c.screen)+time.Duration(chance.IntN(1400))*time.Microsecond)
 		}
-		if taken < c.least || taken > c.most || longest > c.wait {
-			t.Errorf("a %d Hz screen at %d: %d pictures in 10 s, up to %v old", c.screen, c.fps, taken, longest)
+		seen, next, taken, uneven := -1, 0, 0, 0
+		var longest time.Duration
+		for at := time.Duration(0); at < 10*time.Second; at += ms {
+			now := start.Add(at)
+			for next < len(drawn) && drawn[next] <= at {
+				next++
+			}
+			newest := next - 1
+			if newest > seen && (p.welcome(start.Add(drawn[newest])) || p.overdue(now)) {
+				if seen >= 0 && newest-seen != max(c.screen/c.fps, 1) {
+					uneven++
+				}
+				longest = max(longest, at-drawn[newest])
+				seen = newest
+				taken++
+				p.took(start.Add(drawn[newest]))
+			} else if newest == seen && p.late(now) {
+				p.repeated(now)
+			}
+		}
+		if taken < c.least || taken > c.most || longest > c.wait || c.even && uneven > 0 {
+			t.Errorf("a %d Hz screen at %d: %d pictures in 10 s, up to %v old, %d uneven", c.screen, c.fps, taken, longest, uneven)
 		}
 	}
 }
