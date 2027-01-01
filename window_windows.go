@@ -7,6 +7,7 @@ package main
 long ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url, const wchar_t *title, int width,
 	int height, int black, void **opened);
 void ferry_shape(void *wnd, int width, int height);
+void ferry_stage(const char *what);
 void ferry_close(void *wnd);
 void ferry_front(void *wnd);
 */
@@ -131,3 +132,5 @@ func borrowWindow(url string, width, height int) error {
 // letFront lets the copy of Ferry that's open come to the front. Windows only
 // takes that from the program that was just started.
 func letFront() { user32.NewProc("AllowSetForegroundWindow").Call(^uintptr(0)) }
+
+func init() { stageMark = func(s string) { C.ferry_stage(C.CString(s)) } }

@@ -68,6 +68,8 @@ func isLocal(ip netip.Addr) bool {
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
 }
 
+var stageMark = func(string) {}
+
 func common(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -417,6 +419,7 @@ func (a *App) pcHandler() http.Handler {
 	})
 
 	return handler(func(w http.ResponseWriter, r *http.Request) error {
+		stageMark(r.URL.Path)
 		common(w)
 		// The Host check stops web pages from reaching this through a fake domain.
 		if r.Host != "127.0.0.1:"+pcPort && r.Host != "localhost:"+pcPort {
