@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +46,8 @@ var (
 	pAppendMenu       = user32.NewProc("AppendMenuW")
 	pTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
 	pDestroyMenu      = user32.NewProc("DestroyMenu")
+	pEnumDevices      = user32.NewProc("EnumDisplayDevicesW")
+	pDisplaySettings  = user32.NewProc("EnumDisplaySettingsW")
 	pGetCursorPos     = user32.NewProc("GetCursorPos")
 	pSetForeground    = user32.NewProc("SetForegroundWindow")
 	pGlobalAlloc      = kernel32.NewProc("GlobalAlloc")
@@ -73,6 +77,57 @@ func fatal(msg string) {
 	log.Print(msg)
 	windows.MessageBox(0, u16(msg), u16("Ferry"), windows.MB_ICONERROR)
 	os.Exit(1)
+}
+
+// displays lists the screens in the order that Windows numbers them.
+func displays() []display {
+	type device struct {
+		size        uint32
+		name        [32]uint16
+		description [128]uint16
+		state       uint32
+		id, key     [128]uint16
+	}
+	type mode struct { // DEVMODEW, as it is for screens
+		name                 [32]uint16
+		version, driver      uint16
+		size, extra          uint16
+		fields               uint32
+		x, y                 int32
+		turned, fixed        uint32
+		color, duplex        int16
+		resolution, trueType int16
+		collate              int16
+		form                 [32]uint16
+		perInch              uint16
+		bits, width, height  uint32
+		flags, frequency     uint32
+		_                    [8]uint32
+	}
+	list := []display{}
+	for i := uintptr(0); ; i++ {
+		d := device{}
+		d.size = uint32(unsafe.Sizeof(d))
+		if r, _, _ := pEnumDevices.Call(0, i, uintptr(unsafe.Pointer(&d)), 0); r == 0 {
+			break
+		}
+		const attached, primary, current = 1, 4, 0xffffffff
+		m := mode{}
+		m.size = uint16(unsafe.Sizeof(m))
+		if d.state&attached == 0 {
+			continue
+		}
+		if r, _, _ := pDisplaySettings.Call(uintptr(unsafe.Pointer(&d.name)), current, uintptr(unsafe.Pointer(&m))); r == 0 {
+			continue
+		}
+		list = append(list, display{ID: windows.UTF16ToString(d.name[:]), X: m.x, Y: m.y, W: m.width, H: m.height, Main: d.state&primary != 0})
+	}
+	number := func(d display) int {
+		n, _ := strconv.Atoi(strings.TrimPrefix(d.ID, `\\.\DISPLAY`))
+		return n
+	}
+	slices.SortFunc(list, func(a, b display) int { return number(a) - number(b) })
+	return list
 }
 
 // keepAwake stops the PC and its screen from sleeping while this copy runs.
@@ -474,6 +529,9 @@ func runTray(a *App) {
 		case msg == 0x0002: // destroyed
 			trayIcon(2, "", "")
 			pPostQuit.Call(0)
+			return 0
+		case msg == 0x007E: // a screen came, went or changed
+			go a.changed()
 			return 0
 		case taskbar != 0 && msg == taskbar: // Explorer restarted
 			trayIcon(0, "", "")

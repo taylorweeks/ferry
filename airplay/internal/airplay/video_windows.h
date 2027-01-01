@@ -24,7 +24,9 @@ typedef struct {
 // DTScreen reads the screen with the graphics card, or with GDI if device is NULL.
 // Without video, the card can't resize, so the processor does that.
 typedef struct {
-    int width, height; // of the pictures to make
+    WCHAR name[CCHDEVICENAME]; // the screen to read, or empty for the main one
+    int left, top;             // where it is on the desktop
+    int width, height;         // of the pictures to make
 
     ID3D11Device *device;
     ID3D11DeviceContext *context;
@@ -51,7 +53,7 @@ typedef struct {
     void *room;
 } DTScreen;
 
-HRESULT dt_screen_open(DTScreen *s, BOOL card, int width, int height);
+HRESULT dt_screen_open(DTScreen *s, const WCHAR *name, BOOL card, int width, int height);
 void dt_screen_close(DTScreen *s);
 
 // Reads the screen again. changed stays FALSE if it looks the same, or can't be

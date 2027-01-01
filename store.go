@@ -44,7 +44,8 @@ type Settings struct {
 	TVSound   bool   `json:"tvSound"`
 	TVSmooth  bool   `json:"tvSmooth"`
 	TVCard    bool   `json:"tvCard"`
-	Screens   bool   `json:"screens"` // iPhones can show their screen here
+	TVScreen  string `json:"tvScreen"` // Windows' name of the screen to show, or empty for the main one
+	Screens   bool   `json:"screens"`  // iPhones can show their screen here
 }
 
 // toggle finds the switch that the window calls name.
@@ -95,6 +96,16 @@ func oldFolder() string { return filepath.Join(downloadsDir(), "Ferry") }
 func saveConfig(c Config) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
 	return keep.File(filepath.Join(dataDir(), "config.json"), b)
+}
+
+// display is one of this PC's screens, in the pixels of the whole desktop.
+type display struct {
+	ID   string `json:"id"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
+	W    uint32 `json:"w"`
+	H    uint32 `json:"h"`
+	Main bool   `json:"main"`
 }
 
 // Item is one file or piece of text that crossed, or is waiting to.
@@ -153,6 +164,13 @@ func (a *App) changedLocked() {
 	a.ver++
 	close(a.news)
 	a.news = make(chan struct{})
+}
+
+// changed wakes everything waiting for news.
+func (a *App) changed() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changedLocked()
 }
 
 // wait returns when something is newer than version v, or after max.

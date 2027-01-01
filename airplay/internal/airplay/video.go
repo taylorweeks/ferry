@@ -55,18 +55,20 @@ type Video struct {
 	live, wantKey atomic.Bool
 	keyless       bool // a key picture was asked for and hasn't come; only capture uses it
 	kbps          atomic.Int32
+	screen        atomic.Pointer[string] // Windows' name for it, or empty for the main one
 
 	sps, pps, config []byte
 }
 
 // StartVideo returns once the encoder has made a picture a TV can start from.
-func StartVideo(ctx context.Context, width, height, fps int, card bool) (*Video, error) {
+func StartVideo(ctx context.Context, screen string, width, height, fps int, card bool) (*Video, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	v := &Video{
 		width: width, height: height, fps: fps, card: card, cancel: cancel,
 		pictures: make(chan *picture, pictureQueue), free: make(chan *picture, pictureQueue+2),
 		ready: make(chan struct{}), done: make(chan struct{}),
 	}
+	v.screen.Store(&screen)
 	kbps := (width*height*fps + pixelsPerKbps/2) / pixelsPerKbps
 	v.kbps.Store(int32(min(max(kbps, lowestKbps), highestKbps)))
 	go func() {
@@ -86,6 +88,9 @@ func StartVideo(ctx context.Context, width, height, fps int, card bool) (*Video,
 		return nil, errors.New("the encoder made no picture")
 	}
 }
+
+// Show switches to another screen.
+func (v *Video) Show(screen string) { v.screen.Store(&screen) }
 
 func (v *Video) Stop() {
 	v.cancel()

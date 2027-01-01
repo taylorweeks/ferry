@@ -29,6 +29,12 @@ var (
 
 func tvFile() string { return filepath.Join(dataDir(), "tvs.json") }
 
+// tvOrder is what the first copy tells the second one after the start.
+type tvOrder struct {
+	Code   *string `json:"code,omitempty"`
+	Screen *string `json:"screen,omitempty"`
+}
+
 type tvEvent struct {
 	Event string         `json:"event"` // name, pin, password, on, error
 	Name  string         `json:"name,omitempty"`
@@ -162,7 +168,7 @@ func (a *App) startTV(id, address string, again bool) error {
 	run, done := a.tv.run, make(chan struct{})
 	a.tv.in, a.tv.done, a.tv.proc, a.tv.now = in, done, cmd.Process, tvStatus{Status: "connecting", TV: t}
 	a.changedLocked()
-	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Card: c.TVCard, Again: again})
+	b, _ := json.Marshal(airplay.Options{TV: t, Creds: tvFile(), Sound: c.TVSound, Smooth: c.TVSmooth, Card: c.TVCard, Screen: c.TVScreen, Again: again})
 	go func() {
 		defer close(done)
 		in.Write(append(b, '\n'))
@@ -253,8 +259,24 @@ func (a *App) answerTV(code string) error {
 	}
 	a.tv.now.Status = "connecting"
 	a.changedLocked()
-	_, err := io.WriteString(a.tv.in, code+"\n")
-	return err
+	return json.NewEncoder(a.tv.in).Encode(tvOrder{Code: &code})
+}
+
+// showScreen chooses which of this PC's screens goes to the TV, also while one
+// is there already.
+func (a *App) showScreen(id string) error {
+	if !slices.ContainsFunc(displays(), func(d display) bool { return d.ID == id }) {
+		return errors.New("That screen isn't connected any more.")
+	}
+	if err := a.setConfig(func(c *Config) { c.TVScreen = id }); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tv.in == nil {
+		return nil
+	}
+	return json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &id})
 }
 
 // stopTV ends the connection and waits for the TV to be told.
@@ -300,18 +322,28 @@ func tvMain() {
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	answers := make(chan string)
+	answers, screens := make(chan string), make(chan string, 1)
 	go func() {
 		defer cancel()
 		for {
-			l, err := in.ReadString('\n')
-			if err != nil {
+			l, err := in.ReadBytes('\n')
+			var order tvOrder
+			if err != nil || json.Unmarshal(l, &order) != nil {
 				return
 			}
-			select {
-			case answers <- strings.TrimRight(l, "\r\n"):
-			case <-ctx.Done():
-				return
+			if order.Screen != nil {
+				select { // only the latest choice matters
+				case <-screens:
+				default:
+				}
+				screens <- *order.Screen
+			}
+			if order.Code != nil {
+				select {
+				case answers <- *order.Code:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()
@@ -324,7 +356,7 @@ func tvMain() {
 			return "", ctx.Err()
 		}
 	}
-	err = sendToTV(ctx, opt, ask, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
+	err = sendToTV(ctx, opt, ask, screens, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
 		keepAwake()
 		tell(tvEvent{Event: "on", Sound: sound})
 	})
