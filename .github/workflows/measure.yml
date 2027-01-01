@@ -20,10 +20,12 @@ jobs:
         run: |
           Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile cable.zip
           Expand-Archive cable.zip -DestinationPath cable
-          $cert = (Get-AuthenticodeSignature (Get-ChildItem cable -Filter *win10.cat)[0].FullName).SignerCertificate
           $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("TrustedPublisher", "LocalMachine")
-          $store.Open("ReadWrite"); $store.Add($cert); $store.Close()
-          Start-Process -Wait -FilePath cable\VBCABLE_Setup_x64.exe -ArgumentList "-i","-h"
+          $store.Open("ReadWrite")
+          Get-ChildItem cable -Recurse -Include *.cat, *.sys | ForEach-Object { $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate; "file: " + $_.Name; if ($c) { $store.Add($c) } }
+          $store.Close()
+          $p = Start-Process -PassThru -FilePath cable\VBCABLE_Setup_x64.exe -ArgumentList "-i","-h"
+          $p.WaitForExit(60000)
           Set-Service AudioEndpointBuilder -StartupType Automatic; Set-Service audiosrv -StartupType Automatic
           Start-Service AudioEndpointBuilder; Start-Service audiosrv
           Start-Sleep 4

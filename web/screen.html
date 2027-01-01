@@ -16,14 +16,14 @@ const say = t => { p.textContent = t; p.hidden = !t };
 // So each is held until its place, by as little as the network allows.
 // The quickest pictures of the last seconds tell how the two clocks relate.
 const most = 34, recent = 2000;
-let queue = [], quick = [Infinity, Infinity], since = 0, hold = 0, tick = 16.7, lastTick = 0;
+let queue = [], quick = [Infinity, Infinity], since = 0, hold = 0, tick = 16.7, lastTick = 0, phase = 0;
 
 function show(frame) {
   const now = performance.now(), at = frame.timestamp / 1000, lag = now - at;
   if (now - since > recent) { quick = [lag, quick[0]]; since = now }
   quick[0] = Math.min(quick[0], lag);
   const late = lag - Math.min(...quick);
-  hold = late > hold ? hold + (Math.min(late, most) - hold) / 4 : hold * .997;
+  hold = late > hold ? hold + (Math.min(late, most) - hold) / 2 : hold * .997;
   queue.push({ frame, due: at + Math.min(...quick) + Math.min(hold, most) });
   while (queue.length > 4) queue.shift().frame.close(); // the window is hidden, for example
 }
@@ -33,9 +33,11 @@ function paint(now) {
   const passed = now - lastTick;
   lastTick = now;
   if (passed > 2 && passed < 40) tick += (passed - tick) / 16;
-  let next;
-  while (queue.length && queue[0].due <= now + tick / 2) { next?.close(); next = queue.shift().frame }
+  let next, due;
+  while (queue.length && queue[0].due <= now + tick * (phase + .5)) { next?.close(); ({ frame: next, due } = queue.shift()) }
   if (!next) return;
+  // Follow where pictures fall between two refreshes, or those on the edge would flip from one to the other.
+  phase = Math.max(-.5, Math.min(.5, phase + ((due - now) / tick - phase) / 16));
   const w = next.displayWidth, h = next.displayHeight;
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
   draw.drawImage(next, 0, 0, w, h);

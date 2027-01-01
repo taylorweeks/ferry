@@ -457,3 +457,74 @@ func mustDo(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// The sending half of Ferry must get along with the receiving half.
+func TestSendScreen(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	got := make(chan ScreenPart, 100)
+	r := &Receiver{Name: "Test TV", Key: key, Begin: func(string, func()) {}, End: func() {}, Sound: func([]int16) {},
+		Picture: func(p ScreenPart) error { got <- p; return nil }}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	mustDo(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Serve(ctx, l, false)
+
+	c := NewAirPlayClient("127.0.0.1", l.Addr().(*net.TCPAddr).Port)
+	defer c.Close()
+	mustDo(t, c.Connect(ctx))
+	_, err = c.GetInfo()
+	mustDo(t, err)
+	mustDo(t, c.Pair(ctx))
+	mustDo(t, c.FairPlaySetup(ctx))
+	// The receiver takes only the kind of sound that Ferry doesn't send.
+	_, err = c.learn(dict{"supportedFormats": dict{"screenStream": soundAACELD}}, "")
+	mustDo(t, err)
+	rate := 0
+	s, err := c.SetupMirror(ctx, true, func(w, h, fps int) error { rate = fps; return nil })
+	mustDo(t, err)
+	defer s.Close()
+	if rate != 60 {
+		t.Errorf("%d pictures a second", rate)
+	}
+
+	v := &Video{width: 498, height: 1080, pictures: make(chan *picture, pictureQueue), free: make(chan *picture, pictureQueue+2),
+		ready: make(chan struct{}), done: make(chan struct{})}
+	v.kbps.Store(8000)
+	over := make(chan error)
+	go func() { over <- s.StreamVideo(ctx, v) }()
+	for !v.live.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	b, _ := testdata.ReadFile("testdata/portrait.h264")
+	var head []byte
+	began, sent := time.Now(), 0
+	units(b, func(unit []byte) {
+		unit = bytes.TrimRight(unit, "\x00")
+		head = append(append(head, 0, 0, 0, 1), unit...)
+		if k := unit[0] & 31; k == 1 || k == 5 {
+			v.deliver(ctx, head, nil, began.Add(time.Duration(sent)*time.Second/60))
+			head, sent = nil, sent+1
+		}
+	})
+	want := clip("portrait")
+	var last time.Duration
+	for i, w := range want {
+		select {
+		case p := <-got:
+			if p.Settings != w.settings || !w.settings && !bytes.Equal(p.Data[len(p.Data)-len(w.data):], w.data) {
+				t.Fatalf("picture %d of %d is different", i, len(want))
+			}
+			if !p.Settings {
+				if last > 0 && (p.At-last-time.Second/60).Abs() > 3*time.Millisecond {
+					t.Errorf("picture %d comes %v after the one before", i, p.At-last)
+				}
+				last = p.At
+			}
+		case err := <-over:
+			t.Fatal("it stopped: ", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d arrived", i, len(want))
+		}
+	}
+}
