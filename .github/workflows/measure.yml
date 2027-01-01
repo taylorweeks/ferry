@@ -1,0 +1,19 @@
+# Temporary: measures this branch on Windows. Not for main.
+name: Measure
+on:
+  push:
+    branches: [claude/pensive-cerf-asgop5]
+permissions:
+  contents: read
+concurrency: { group: measure, cancel-in-progress: true }
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    env: { CC: gcc }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - run: CGO_ENABLED=1 MEASURE=1 go test -count=1 -run TestMeasure -v ./airplay/internal/airplay
+      - run: dxdiag /t dx.txt & sleep 25; grep -i 'card name\|current mode\|feature levels\|driver model' dx.txt || true
