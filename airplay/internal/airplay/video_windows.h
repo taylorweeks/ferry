@@ -22,6 +22,7 @@ typedef struct {
 } DTBitmap;
 
 // DTScreen reads the screen with the graphics card, or with GDI if device is NULL.
+// Without video, the card can't resize, so the processor does that.
 typedef struct {
     int width, height; // of the pictures to make
 
@@ -36,12 +37,16 @@ typedef struct {
     ID3D11VideoProcessor *scaler;
     ID3D11VideoProcessorInputView *source;
     ID3D11Texture2D *small, *readable; // for an encoder that runs on the processor
+    int sw, sh;       // of the screen
+    int64_t shown;    // when Windows drew it, by its performance counter, or 0
     BOOL first, pointer;
     DWORD lost; // when copying the screen stopped working, or 0
+    DWORD tried; // when that was last started, or 0
 
     HDC screen;
     DTBitmap now, before; // the whole screen, this time and last time
     BYTE *resized;        // BGRA, in the size of the pictures
+    BYTE *flat;           // BGRA, in the size of the screen
     void *room;
 } DTScreen;
 

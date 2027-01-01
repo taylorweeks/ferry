@@ -8,11 +8,19 @@ DTLoopback *dt_loopback_open(int32_t *status, const char **stage, uint32_t *sche
 int32_t dt_loopback_pull(DTLoopback *capture, const void **bytes, int *size,
     int64_t *age, int *timestamp_valid, int *discontinuity);
 void dt_loopback_close(DTLoopback *capture);
+int dt_loopback_moved(DTLoopback *capture);
+typedef struct DTPlayback DTPlayback;
+DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate);
+int32_t dt_playback_wait(DTPlayback *p, float **to, int *frames);
+int32_t dt_playback_done(DTPlayback *p, int frames);
+int dt_playback_moved(DTPlayback *p);
+void dt_playback_close(DTPlayback *p);
 */
 import "C"
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"runtime"
@@ -22,8 +30,37 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// capture reads what the PC is playing and calls started once that works.
+// Windows can move the sound to other speakers at any time.
+const (
+	movedEvery  = time.Second
+	soundReturn = 300 * time.Millisecond
+)
+
+var errMoved = errors.New("the sound moved to another device")
+
+// capture reads what the PC is playing and calls started once that works. It
+// follows the sound when headphones are plugged in, for example.
 func (a *AudioCapture) capture(ctx context.Context, started func()) error {
+	ready := false
+	for {
+		err := a.captureFrom(ctx, func() {
+			if !ready {
+				ready = true
+				started()
+			}
+		})
+		if !ready || ctx.Err() != nil {
+			return err
+		}
+		if !errors.Is(err, errMoved) {
+			log.Print("sound: ", err)
+			sleep(ctx, soundReturn)
+		}
+	}
+}
+
+// captureFrom reads from the device that's the default now.
+func (a *AudioCapture) captureFrom(ctx context.Context, started func()) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -44,7 +81,8 @@ func (a *AudioCapture) capture(ctx context.Context, started func()) error {
 	const silence = 10 * time.Millisecond
 	var next time.Time
 	last := time.Now()
-	for ctx.Err() == nil {
+	look := last.Add(movedEvery)
+	for first := true; ctx.Err() == nil; {
 		var data unsafe.Pointer
 		var size C.int
 		var age C.int64_t
@@ -53,7 +91,13 @@ func (a *AudioCapture) capture(ctx context.Context, started func()) error {
 			return hresult("read the PC's sound", status)
 		}
 		now := time.Now()
-		block := pcmBlock{at: next, broken: broken != 0}
+		if now.After(look) {
+			if C.dt_loopback_moved(loopback) != 0 {
+				return errMoved
+			}
+			look = now.Add(movedEvery)
+		}
+		block := pcmBlock{at: next, broken: broken != 0 || first}
 		if size > 0 {
 			block.samples = C.GoBytes(data, size)
 			if timed != 0 {
@@ -78,8 +122,72 @@ func (a *AudioCapture) capture(ctx context.Context, started func()) error {
 		}
 		next = block.at.Add(samplesDuration(len(block.samples) / sampleBytes))
 		a.push(block)
+		first = false
 	}
 	return nil
+}
+
+// run plays what waits until the speaker is closed.
+func (s *Speaker) run() {
+	last := ""
+	for {
+		err := s.playOn()
+		select {
+		case <-s.stop:
+			return
+		default:
+		}
+		if errors.Is(err, errMoved) {
+			continue
+		}
+		if err.Error() != last { // without speakers, this would be said again and again
+			last = err.Error()
+			log.Print("speaker: ", err)
+		}
+		select {
+		case <-s.stop:
+			return
+		case <-time.After(soundReturn):
+		}
+	}
+}
+
+// playOn plays on the device that's the default now.
+func (s *Speaker) playOn() error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var status C.int32_t
+	var stage *C.char
+	var rate C.int
+	out := C.dt_playback_open(&status, &stage, &rate)
+	if out == nil {
+		return hresult(C.GoString(stage), status)
+	}
+	defer C.dt_playback_close(out)
+	for look := time.Now().Add(movedEvery); ; {
+		select {
+		case <-s.stop:
+			return nil
+		default:
+		}
+		var to *C.float
+		var frames C.int
+		if status := C.dt_playback_wait(out, &to, &frames); status < 0 {
+			return hresult("play the phone's sound", status)
+		}
+		if frames > 0 {
+			s.fill(unsafe.Slice((*float32)(unsafe.Pointer(to)), 2*int(frames)), int(rate))
+			if status := C.dt_playback_done(out, frames); status < 0 {
+				return hresult("play the phone's sound", status)
+			}
+		}
+		if now := time.Now(); now.After(look) {
+			if C.dt_playback_moved(out) != 0 {
+				return errMoved
+			}
+			look = now.Add(movedEvery)
+		}
+	}
 }
 
 // onWiFi reports if ip belongs to one of this PC's Wi-Fi cards.

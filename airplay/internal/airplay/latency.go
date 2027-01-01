@@ -19,10 +19,52 @@ const (
 	audioLead     = 85 * time.Millisecond
 	videoLeadWiFi = 100 * time.Millisecond
 	audioLeadWiFi = 170 * time.Millisecond
+
+	// What a TV needs from when a picture was sent until it's on the screen.
+	pictureTrip     = 50 * time.Millisecond
+	pictureTripWiFi = 60 * time.Millisecond
+	leastVideoLead  = 55 * time.Millisecond
+	mostVideoLead   = 150 * time.Millisecond
+	videoLeadEvery  = 5 * time.Second
 )
 
-// The TV's reports can shorten the sound's lead by these steps.
-var leadSteps = [...]time.Duration{0, 4 * time.Millisecond, 10 * time.Millisecond, 14 * time.Millisecond, 20 * time.Millisecond}
+// How much the sound's lead can be shortened, in steps. On Wi-Fi it starts
+// with some of that, so that the sound stays near the picture. A TV that
+// reports how it's going decides the rest.
+var (
+	leadSteps     = []time.Duration{0, 4 * time.Millisecond, 10 * time.Millisecond, 14 * time.Millisecond, 20 * time.Millisecond}
+	leadStepsWiFi = []time.Duration{0, 10 * time.Millisecond, 20 * time.Millisecond, 30 * time.Millisecond, 40 * time.Millisecond,
+		50 * time.Millisecond, 60 * time.Millisecond, 70 * time.Millisecond}
+)
+
+const (
+	startWiFi         = 3
+	startWiFiReported = 5
+)
+
+// pictureLead is how long after Windows drew a picture the TV should show it:
+// no longer than this PC, the network and the TV need.
+type pictureLead struct {
+	now, trip time.Duration
+	worst     time.Duration // since the last check
+	check     time.Time
+}
+
+// sent notes that a picture was this old when it had been sent.
+func (l *pictureLead) sent(age time.Duration, now time.Time) {
+	need := min(max(age+l.trip, leastVideoLead), mostVideoLead)
+	l.worst = max(l.worst, need)
+	if need > l.now { // one slow picture shouldn't decide everything
+		l.now += (need - l.now) / 2
+	}
+	if l.check.IsZero() {
+		l.check = now
+	}
+	if now.Sub(l.check) >= videoLeadEvery {
+		l.now -= max(l.now-l.worst, 0) / 2
+		l.worst, l.check = 0, now
+	}
+}
 
 const (
 	reportWindow     = 60 // seconds of reports to look at
@@ -42,6 +84,7 @@ type soundReport struct {
 type latency struct {
 	mu       sync.Mutex
 	base     time.Duration
+	steps    []time.Duration
 	step     int
 	adaptive bool
 	reports  []soundReport
@@ -49,7 +92,14 @@ type latency struct {
 }
 
 func newLatency(base time.Duration, adaptive bool) latency {
-	return latency{base: base, adaptive: adaptive, changed: make(chan struct{}, 1)}
+	steps, step := leadSteps, 0
+	if base == audioLeadWiFi {
+		steps, step = leadStepsWiFi, startWiFi
+		if adaptive {
+			step = startWiFiReported
+		}
+	}
+	return latency{base: base, steps: steps, step: step, adaptive: adaptive, changed: make(chan struct{}, 1)}
 }
 
 func leadSamples(d time.Duration) uint32 { return uint32(int64(d) * sampleRate / int64(time.Second)) }
@@ -57,7 +107,7 @@ func leadSamples(d time.Duration) uint32 { return uint32(int64(d) * sampleRate /
 func (l *latency) lead() time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.base - leadSteps[l.step]
+	return l.base - l.steps[l.step]
 }
 
 func (l *latency) samples() uint32 { return leadSamples(l.lead()) }
@@ -113,8 +163,8 @@ func (l *latency) report(r soundReport) {
 		l.set(0)
 	case l.step > 0 && glitches > 0.2:
 		l.set(l.step - 1)
-	case glitches <= 0 && seconds >= reportWindow && l.step+1 < len(leadSteps) &&
-		(leadSteps[l.step+1]-leadSteps[l.step]).Milliseconds() < spare:
+	case glitches <= 0 && seconds >= reportWindow && l.step+1 < len(l.steps) &&
+		(l.steps[l.step+1]-l.steps[l.step]).Milliseconds() < spare:
 		l.set(l.step + 1)
 	}
 }

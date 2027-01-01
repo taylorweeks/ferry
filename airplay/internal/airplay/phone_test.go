@@ -422,3 +422,38 @@ func TestPhone(t *testing.T) {
 	p.rtsp("TEARDOWN", dict{})
 	io.Copy(io.Discard, p.c.conn)
 }
+
+// A lost packet of sound must not make a click.
+func TestLostSound(t *testing.T) {
+	frames := soundFrames()
+	step := func(lose int) (most int) {
+		var d eldDecoder
+		last := 0
+		for i, f := range frames {
+			out := d.guess
+			if i != lose {
+				out = func() []int16 { s, err := d.decode(f); mustDo(t, err); return s }
+			}
+			for n, v := range out() {
+				if n%2 == 0 {
+					most = max(most, int(v)-last, last-int(v))
+					last = int(v)
+				}
+			}
+		}
+		return most
+	}
+	whole := step(-1)
+	for lose := 5; lose < len(frames)-5; lose += 3 {
+		if got := step(lose); got > whole*3/2 {
+			t.Errorf("without packet %d, samples jump by %d instead of %d", lose, got, whole)
+		}
+	}
+}
+
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

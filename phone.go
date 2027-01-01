@@ -29,7 +29,7 @@ type phoneScreen struct {
 	parts  chan airplay.ScreenPart
 	over   chan struct{}
 	taken  bool // by the window
-	speaker
+	sound  airplay.Speaker
 }
 
 type phoneControl struct {
@@ -164,7 +164,7 @@ func (a *App) screenPicture(p airplay.ScreenPart) error {
 
 func (a *App) screenSound(samples []int16) {
 	if s := a.screenNow(); s != nil {
-		s.play(samples)
+		s.sound.Play(samples)
 	}
 }
 
@@ -175,7 +175,7 @@ func (a *App) screenEnds() {
 	}
 	a.setScreen(nil)
 	close(s.over)
-	s.close()
+	s.sound.Close()
 	closeScreen()
 }
 

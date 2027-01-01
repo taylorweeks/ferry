@@ -15,6 +15,7 @@ typedef struct DTLoopback {
     HANDLE audio_task;
     BYTE *samples;
     size_t capacity;
+    LPWSTR device; // its name, to notice when another one becomes the default
 } DTLoopback;
 
 void dt_loopback_close(DTLoopback *capture) {
@@ -25,6 +26,7 @@ void dt_loopback_close(DTLoopback *capture) {
     if (capture->ready) CloseHandle(capture->ready);
     if (capture->audio_task) AvRevertMmThreadCharacteristics(capture->audio_task);
     free(capture->samples);
+    CoTaskMemFree(capture->device);
     free(capture);
     CoUninitialize();
 }
@@ -61,6 +63,34 @@ static HRESULT dt_loopback_device(IMMDeviceEnumerator *enumerator, IMMDevice **d
     return hr;
 }
 
+// Opens the device that Windows plays sound on.
+static HRESULT dt_output(IAudioClient **client, LPWSTR *name, const char **stage) {
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDevice *device = NULL;
+    *stage = "open the Windows audio device enumerator";
+    HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
+    if (SUCCEEDED(hr)) hr = dt_loopback_device(enumerator, &device, stage);
+    if (SUCCEEDED(hr)) hr = IMMDevice_GetId(device, name);
+    if (SUCCEEDED(hr) && client) {
+        *stage = "activate the Windows playback output";
+        hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)client);
+    }
+    if (device) IMMDevice_Release(device);
+    if (enumerator) IMMDeviceEnumerator_Release(enumerator);
+    return hr;
+}
+
+// dt_output_moved reports if Windows now plays sound somewhere else.
+static BOOL dt_output_moved(LPCWSTR name) {
+    LPWSTR now = NULL;
+    const char *stage;
+    BOOL moved = SUCCEEDED(dt_output(NULL, &now, &stage)) && wcscmp(now, name);
+    CoTaskMemFree(now);
+    return moved;
+}
+
+int dt_loopback_moved(DTLoopback *capture) { return dt_output_moved(capture->device); }
+
 DTLoopback *dt_loopback_open(int32_t *status, const char **stage, uint32_t *scheduler_error) {
     *stage = "initialize Windows COM";
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -75,17 +105,7 @@ DTLoopback *dt_loopback_open(int32_t *status, const char **stage, uint32_t *sche
         *status = E_OUTOFMEMORY;
         return NULL;
     }
-    IMMDeviceEnumerator *enumerator = NULL;
-    IMMDevice *device = NULL;
-    *stage = "open the Windows audio device enumerator";
-    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
-    if (SUCCEEDED(hr)) hr = dt_loopback_device(enumerator, &device, stage);
-    if (SUCCEEDED(hr)) {
-        *stage = "activate the Windows playback output";
-        hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&capture->client);
-    }
-    if (device) IMMDevice_Release(device);
-    if (enumerator) IMMDeviceEnumerator_Release(enumerator);
+    hr = dt_output(&capture->client, &capture->device, stage);
     if (FAILED(hr)) goto fail;
 
     WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, 44100, 44100 * 4, 4, 16, 0 };
@@ -171,3 +191,80 @@ int32_t dt_loopback_pull(DTLoopback *capture, const void **bytes, int *size,
     }
     return IAudioCaptureClient_ReleaseBuffer(capture->reader, frames);
 }
+
+// ---- playing ----
+
+typedef struct DTPlayback {
+    IAudioClient *client;
+    IAudioRenderClient *writer;
+    HANDLE ready, task;
+    UINT32 room;
+    LPWSTR device;
+} DTPlayback;
+
+void dt_playback_close(DTPlayback *p) {
+    if (!p) return;
+    if (p->client) IAudioClient_Stop(p->client);
+    if (p->writer) IAudioRenderClient_Release(p->writer);
+    if (p->client) IAudioClient_Release(p->client);
+    if (p->ready) CloseHandle(p->ready);
+    if (p->task) AvRevertMmThreadCharacteristics(p->task);
+    CoTaskMemFree(p->device);
+    free(p);
+    CoUninitialize();
+}
+
+int dt_playback_moved(DTPlayback *p) { return dt_output_moved(p->device); }
+
+// Opens the speakers for stereo floats at their own rate, with as little
+// waiting in Windows as it allows.
+DTPlayback *dt_playback_open(int32_t *status, const char **stage, int *rate) {
+    *stage = "initialize Windows COM";
+    *status = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(*status)) return NULL;
+    DTPlayback *p = calloc(1, sizeof(*p));
+    if (!p) {
+        CoUninitialize();
+        *status = E_OUTOFMEMORY;
+        return NULL;
+    }
+    WAVEFORMATEX *mix = NULL;
+    HRESULT hr = dt_output(&p->client, &p->device, stage);
+    if (SUCCEEDED(hr)) {
+        *stage = "set up the speakers";
+        hr = IAudioClient_GetMixFormat(p->client, &mix);
+    }
+    if (SUCCEEDED(hr)) {
+        *rate = mix->nSamplesPerSec;
+        WAVEFORMATEX format = { WAVE_FORMAT_IEEE_FLOAT, 2, mix->nSamplesPerSec, mix->nSamplesPerSec * 8, 8, 32, 0 };
+        hr = IAudioClient_Initialize(p->client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 0, 0, &format, NULL);
+    }
+    CoTaskMemFree(mix);
+    if (SUCCEEDED(hr)) hr = IAudioClient_GetBufferSize(p->client, &p->room);
+    if (SUCCEEDED(hr) && !(p->ready = CreateEventW(NULL, FALSE, FALSE, NULL))) hr = HRESULT_FROM_WIN32(GetLastError());
+    if (SUCCEEDED(hr)) hr = IAudioClient_SetEventHandle(p->client, p->ready);
+    if (SUCCEEDED(hr)) hr = IAudioClient_GetService(p->client, &IID_IAudioRenderClient, (void **)&p->writer);
+    if (SUCCEEDED(hr)) {
+        DWORD index = 0;
+        p->task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &index);
+        hr = IAudioClient_Start(p->client);
+    }
+    if (SUCCEEDED(hr)) return p;
+    *status = hr;
+    dt_playback_close(p);
+    return NULL;
+}
+
+// Waits until the speakers want more, and says where to put how many frames.
+int32_t dt_playback_wait(DTPlayback *p, float **to, int *frames) {
+    UINT32 waiting = 0;
+    *frames = 0;
+    WaitForSingleObject(p->ready, 100);
+    HRESULT hr = IAudioClient_GetCurrentPadding(p->client, &waiting);
+    if (FAILED(hr) || waiting >= p->room) return hr;
+    *frames = p->room - waiting;
+    return IAudioRenderClient_GetBuffer(p->writer, *frames, (BYTE **)to);
+}
+
+int32_t dt_playback_done(DTPlayback *p, int frames) { return IAudioRenderClient_ReleaseBuffer(p->writer, frames, 0); }

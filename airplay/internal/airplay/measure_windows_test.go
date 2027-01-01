@@ -2,13 +2,15 @@ package airplay
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"os"
 	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -79,7 +81,7 @@ func TestMeasure(t *testing.T) {
 				last = p.at
 				bytes += len(p.buf)
 				if p.config != nil && len(ages) < 3 {
-					t.Logf("settings % x", p.config)
+					t.Logf("settings % x", p.config[:12])
 				}
 				v.recycle(p)
 			}
@@ -96,47 +98,88 @@ func TestMeasure(t *testing.T) {
 	}
 }
 
-// TestProbe says which parts of reading the screen with a graphics card work here.
-func TestProbe(t *testing.T) {
+// TestSound plays a tone on the speakers, records what Windows plays, and
+// compares. It needs a sound device.
+func TestSound(t *testing.T) {
 	if os.Getenv("MEASURE") == "" {
 		t.Skip("no MEASURE")
 	}
-	call := func(o uintptr, place int, args ...uintptr) uint32 {
-		table := *(*uintptr)(unsafe.Pointer(o))
-		f := *(*uintptr)(unsafe.Pointer(table + uintptr(place)*8))
-		r, _, _ := syscall.SyscallN(f, append([]uintptr{o}, args...)...)
-		return uint32(r)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in, err := StartAudio(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	id := func(s string) uintptr { g, _ := windows.GUIDFromString(s); return uintptr(unsafe.Pointer(&g)) }
-	var factory uintptr
-	windows.NewLazySystemDLL("dxgi.dll").NewProc("CreateDXGIFactory1").Call(id("{770aae78-f26f-4dba-a829-253c83d1b387}"), uintptr(unsafe.Pointer(&factory)))
-	create := windows.NewLazySystemDLL("d3d11.dll").NewProc("D3D11CreateDevice")
-	for a := uintptr(0); ; a++ {
-		var adapter uintptr
-		if call(factory, 12, a, uintptr(unsafe.Pointer(&adapter))) != 0 {
-			break
+	defer in.Stop()
+	var s Speaker
+	defer s.Close()
+	var mu sync.Mutex
+	starts := []time.Time{}
+	go func() { // a phone that sends a beep twice a second over a steady tone
+		began := time.Now()
+		for n := 0; ctx.Err() == nil; n++ {
+			at := began.Add(time.Duration(n) * 480 * time.Second / sampleRate)
+			time.Sleep(time.Until(at) + time.Duration(n%5)*time.Millisecond)
+			block := make([]int16, 960)
+			for i := range 480 {
+				k := n*480 + i
+				v := 3000 * math.Sin(2*math.Pi*1000*float64(k)/sampleRate)
+				if k%22050 == 0 {
+					mu.Lock()
+					starts = append(starts, time.Now())
+					mu.Unlock()
+				}
+				if k%22050 < 441 {
+					v *= 8
+				}
+				block[2*i], block[2*i+1] = int16(v), int16(v)
+			}
+			s.Play(block)
 		}
-		var desc [312]byte
-		call(adapter, 10, uintptr(unsafe.Pointer(&desc)))
-		name := windows.UTF16ToString((*[128]uint16)(unsafe.Pointer(&desc))[:])
-		for _, flags := range []uintptr{0x20, 0x820} {
-			var device, context uintptr
-			r, _, _ := create.Call(adapter, 0, 0, flags, 0, 0, 7, uintptr(unsafe.Pointer(&device)), 0, uintptr(unsafe.Pointer(&context)))
-			t.Logf("%s: device with flags %x: %08x", name, flags, uint32(r))
-			if device == 0 {
+	}()
+	buf := make([]byte, 441*sampleBytes)
+	var delays []time.Duration
+	quiet, loud, samples := 0, false, 0
+	var tone []float32
+	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); {
+		at, _, err := in.read(ctx, buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < len(buf); i += sampleBytes {
+			v := int16(binary.LittleEndian.Uint16(buf[i:]))
+			samples++
+			if samples < 4*sampleRate {
 				continue
 			}
-			var video uintptr
-			t.Logf("  video device: %08x", call(device, 0, id("{10ec4d5b-975a-4689-b9e4-d0aac30fe333}"), uintptr(unsafe.Pointer(&video))))
-			for o := uintptr(0); ; o++ {
-				var output, output1, copied uintptr
-				if r := call(adapter, 7, o, uintptr(unsafe.Pointer(&output))); r != 0 {
-					t.Logf("  output %d: %08x", o, r)
-					break
+			tone = append(tone, float32(v)/32768, 0)
+			if v > -40 && v < 40 {
+				quiet++
+			}
+			if big := v > 6000; big && !loud {
+				loud = true
+				when := at.Add(samplesDuration(i / sampleBytes))
+				mu.Lock()
+				for k := len(starts) - 1; k >= 0; k-- {
+					if d := when.Sub(starts[k]); d > 0 {
+						delays = append(delays, d)
+						break
+					}
 				}
-				call(output, 0, id("{00cddea8-939b-4b83-a340-a685226666cc}"), uintptr(unsafe.Pointer(&output1)))
-				t.Logf("  copy output %d: %08x", o, call(output1, 22, device, uintptr(unsafe.Pointer(&copied))))
+				mu.Unlock()
+				go func() {}()
+				samples = max(samples, 4*sampleRate)
+			} else if v < 100 && v > -100 && loud && len(tone)%20 == 0 {
+				loud = len(tone)%(sampleRate/2) < 2000
 			}
 		}
 	}
+	slices.Sort(delays)
+	if len(delays) == 0 {
+		t.Fatal("heard nothing")
+	}
+	s.mu.Lock()
+	t.Logf("from phone to speaker %v / %v / %v (least, half, most of %d), %.1f ms wait, %d near-zero samples of %d",
+		delays[0], delays[len(delays)/2], delays[len(delays)-1], len(delays), (float64(s.waiting.end)-s.waiting.at)/sinceMs, quiet, len(tone)/2)
+	s.mu.Unlock()
 }

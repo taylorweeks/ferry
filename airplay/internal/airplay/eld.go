@@ -101,6 +101,7 @@ type eldChannel struct {
 	scale    [len(eldBands)]float64 // of each band
 	filters  []eldNoiseFilter
 	spectrum [eldFrame]float64
+	last     [eldFrame]float64     // the spectrum of the frame before
 	saved    [3 * eldFrame]float64 // from the frames before
 }
 
@@ -108,6 +109,7 @@ type eldChannel struct {
 type eldDecoder struct {
 	channels [2]eldChannel
 	random   uint32
+	lost     int // frames in a row
 	out      [2 * eldFrame]int16
 }
 
@@ -156,11 +158,37 @@ func (d *eldDecoder) decode(frame []byte) ([]int16, error) {
 			}
 		}
 	}
+	d.lost = 0
 	for c := range d.channels {
 		d.channels[c].smooth(bands)
+		d.channels[c].last = d.channels[c].spectrum
 		d.channels[c].sound(d.out[c:])
 	}
 	return d.out[:], nil
+}
+
+// guess covers for a lost frame with more of the one before, which fades away.
+// Frames overlap, so there is no click.
+func (d *eldDecoder) guess() []int16 {
+	d.lost++
+	for c := range d.channels {
+		ch := &d.channels[c]
+		for i := range ch.last {
+			ch.last[i] *= 0.6
+			if d.lost > 6 {
+				ch.last[i] = 0
+			}
+		}
+		ch.spectrum = ch.last
+		ch.sound(d.out[c:])
+	}
+	return d.out[:]
+}
+
+// silence lets what came before fade out.
+func (d *eldDecoder) silence() []int16 {
+	d.lost = 6
+	return d.guess()
 }
 
 // read parses one channel of a frame.

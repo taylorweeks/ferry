@@ -50,8 +50,8 @@ type MirrorSession struct {
 	failed   chan struct{} // closed when the connection is lost, after failure is set
 	failure  error
 
-	clock     *tvClock // nil if the TV follows this PC's clock instead
-	videoLead time.Duration
+	clock *tvClock // nil if the TV follows this PC's clock instead
+	lead  pictureLead
 
 	dataMu       sync.Mutex
 	dataConn     net.Conn
@@ -80,7 +80,7 @@ type mirrorSetup struct {
 
 // SetupMirror gets the TV ready. It calls prepare with the picture size once
 // that is known. Without sound, the TV's volume is left alone.
-func (c *AirPlayClient) SetupMirror(ctx context.Context, sound bool, prepare func(w, h int) error) (*MirrorSession, error) {
+func (c *AirPlayClient) SetupMirror(ctx context.Context, sound bool, prepare func(w, h, fps int) error) (*MirrorSession, error) {
 	if sound && !c.info.takesALAC() {
 		log.Print("this TV only takes a sound format Ferry doesn't have; sending the picture alone")
 		sound = false
@@ -100,11 +100,11 @@ func (c *AirPlayClient) SetupMirror(ctx context.Context, sound bool, prepare fun
 	return c.setupMirror(ctx, sound, false, prepare)
 }
 
-func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepare func(w, h int) error) (_ *MirrorSession, err error) {
+func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepare func(w, h, fps int) error) (_ *MirrorSession, err error) {
 	local := c.conn.LocalAddr().(*net.TCPAddr).IP
-	audioHold, videoHold := audioLead, videoLead
+	audioHold, videoHold, trip := audioLead, videoLead, pictureTrip
 	if onWiFi(local) {
-		audioHold, videoHold = audioLeadWiFi, videoLeadWiFi
+		audioHold, videoHold, trip = audioLeadWiFi, videoLeadWiFi, pictureTripWiFi
 	}
 	ports, err := consecutivePorts(3)
 	if err != nil {
@@ -116,7 +116,7 @@ func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepar
 	audioID, videoID := streamID(), streamID()
 	s := &mirrorSetup{
 		MirrorSession: &MirrorSession{
-			client: c, uri: base + strconv.FormatInt(audioID, 10), cancel: cancel, videoLead: videoHold,
+			client: c, uri: base + strconv.FormatInt(audioID, 10), cancel: cancel, lead: pictureLead{now: videoHold, trip: trip},
 			failed: make(chan struct{}), firstPicture: make(chan struct{}), ports: ports,
 		},
 		c: c, ctx: ctx, record: true,
@@ -282,7 +282,8 @@ func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepar
 	if s.dataConn, err = net.DialTimeout("tcp", c.peerPort(port), 5*time.Second); err != nil {
 		return nil, err
 	}
-	_ = s.dataConn.(*net.TCPConn).SetWriteBuffer(64 << 10) // pictures wait here, so keep it short
+	_ = s.dataConn.(*net.TCPConn).SetWriteBuffer(128 << 10) // pictures wait here, so keep it short
+	prefer(s.dataConn.(*net.TCPConn), nil)
 	if err := s.secureVideo(modern, key, videoID); err != nil {
 		return nil, err
 	}
@@ -316,6 +317,7 @@ func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepar
 		if err != nil {
 			return nil, err
 		}
+		prefer(ports[2].(*net.UDPConn), s.audio.dataTo)
 		if err := s.audio.secure(c.fpKey, c.fpIV, chachaKey); err != nil {
 			return nil, err
 		}
@@ -371,7 +373,7 @@ func (s *mirrorSetup) noted(reply dict) (err error) {
 }
 
 // begin handles the reply that created the session.
-func (s *mirrorSetup) begin(reply dict, head map[string]string, at time.Time, prepare func(w, h int) error) error {
+func (s *mirrorSetup) begin(reply dict, head map[string]string, at time.Time, prepare func(w, h, fps int) error) error {
 	skip, _ := reply["skipRecord"].(bool)
 	s.record = !skip
 	screenKnown := false
@@ -409,7 +411,8 @@ func (s *mirrorSetup) begin(reply dict, head map[string]string, at time.Time, pr
 			return err
 		}
 	}
-	return prepare(s.c.info.videoSize())
+	w, h := s.c.info.videoSize()
+	return prepare(w, h, s.c.info.pictureRate())
 }
 
 // start tells the TV to begin, once.

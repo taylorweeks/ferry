@@ -26,8 +26,8 @@ const (
 	rateRecovery  = 2 * time.Second
 	minimumKbps   = 1000
 	lowestKbps    = 1800
-	highestKbps   = 16000
-	pixelsPerKbps = 7500 // each second
+	highestKbps   = 25000
+	pixelsPerKbps = 5000 // each second
 )
 
 // picture is one encoded frame in the buffer it is sent from: the header,
@@ -269,6 +269,7 @@ func (s *MirrorSession) StreamVideo(ctx context.Context, v *Video) error {
 			config = p.config
 		}
 		now := time.Now()
+		s.lead.sent(now.Sub(p.at), now)
 		if speed.wrote(len(p.buf), now.Sub(began), now) {
 			log.Printf("video bitrate is now %d kbps", speed.now)
 			v.kbps.Store(int32(speed.now))
@@ -283,7 +284,7 @@ func (s *MirrorSession) pictureTime(at time.Time) (stamp, timeline uint64, err e
 	if age := time.Since(at); age < -time.Second || age > 30*time.Second {
 		return 0, 0, fmt.Errorf("a picture has an impossible age of %v", age)
 	}
-	stamp, timeline = s.clockAt(at.Add(s.videoLead))
+	stamp, timeline = s.clockAt(at.Add(s.lead.now))
 	stamp = max(stamp, s.lastStamp+1)
 	s.lastStamp = stamp
 	return stamp, timeline, nil
