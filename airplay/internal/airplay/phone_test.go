@@ -477,11 +477,12 @@ func TestSendScreen(t *testing.T) {
 	mustDo(t, err)
 	mustDo(t, c.Pair(ctx))
 	mustDo(t, c.FairPlaySetup(ctx))
-	// The receiver takes only the kind of sound that Ferry doesn't send.
-	_, err = c.learn(dict{"supportedFormats": dict{"screenStream": soundAACELD}}, "")
-	mustDo(t, err)
 	rate := 0
-	s, err := c.SetupMirror(ctx, true, func(w, h, fps int) error { rate = fps; return nil })
+	s, err := c.SetupMirror(ctx, false, func(w, h, fps int) error {
+		c.info.Formats.Screen = soundAACELD // the receiver takes only the kind that Ferry doesn't send
+		rate = fps
+		return nil
+	})
 	mustDo(t, err)
 	defer s.Close()
 	if rate != 60 {

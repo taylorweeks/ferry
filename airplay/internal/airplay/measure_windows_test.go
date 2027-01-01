@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"sync"
@@ -104,6 +105,71 @@ func TestSound(t *testing.T) {
 	if os.Getenv("MEASURE") == "" {
 		t.Skip("no MEASURE")
 	}
+	var old speaker
+	hear(t, "old", old.play, func() float64 { return float64(old.waiting()) * 480 / sinceMs })
+	old.close()
+	var s Speaker
+	hear(t, "new", s.Play, func() float64 {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return (float64(s.waiting.end) - s.waiting.at) / sinceMs
+	})
+	s.Close()
+}
+
+// TestSoundMoves takes the sound device away and brings it back.
+func TestSoundMoves(t *testing.T) {
+	if os.Getenv("MEASURE") == "" {
+		t.Skip("no MEASURE")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in, err := StartAudio(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Speaker
+	defer s.Close()
+	go func() {
+		for n := 0; ctx.Err() == nil; n++ {
+			block := make([]int16, 960)
+			for i := range block {
+				block[i] = int16(9000 * math.Sin(2*math.Pi*1000*float64(n*480+i/2)/sampleRate))
+			}
+			s.Play(block)
+			time.Sleep(10884 * time.Microsecond)
+		}
+	}()
+	heard := func(d time.Duration) (loud int) {
+		ctx, stop := context.WithTimeout(ctx, d)
+		defer stop()
+		buf := make([]byte, 441*sampleBytes)
+		for {
+			if _, _, err := in.read(ctx, buf); err != nil {
+				return loud
+			}
+			if v := int16(binary.LittleEndian.Uint16(buf)); v > 300 || v < -300 {
+				loud++
+			}
+		}
+	}
+	t.Logf("before: %d blocks with sound", heard(3*time.Second))
+	device := func(what string) {
+		out, err := exec.Command("powershell", "-NoProfile", "-Command", "Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*VB-Audio*' | "+what+"-PnpDevice -Confirm:$false").CombinedOutput()
+		t.Logf("%s: %v %s", what, err, out)
+	}
+	device("Disable")
+	t.Logf("without a device: %d", heard(2*time.Second))
+	device("Enable")
+	heard(3 * time.Second)
+	after := heard(3 * time.Second)
+	t.Logf("after: %d", after)
+	if after < 200 {
+		t.Error("the sound didn't come back")
+	}
+}
+
+func hear(t *testing.T, name string, play func([]int16), wait func() float64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	in, err := StartAudio(ctx)
@@ -111,8 +177,6 @@ func TestSound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer in.Stop()
-	var s Speaker
-	defer s.Close()
 	var mu sync.Mutex
 	starts := []time.Time{}
 	go func() { // a phone that sends a beep twice a second over a steady tone
@@ -134,7 +198,7 @@ func TestSound(t *testing.T) {
 				}
 				block[2*i], block[2*i+1] = int16(v), int16(v)
 			}
-			s.Play(block)
+			play(block)
 		}
 	}()
 	buf := make([]byte, 441*sampleBytes)
@@ -178,8 +242,6 @@ func TestSound(t *testing.T) {
 	if len(delays) == 0 {
 		t.Fatal("heard nothing")
 	}
-	s.mu.Lock()
-	t.Logf("from phone to speaker %v / %v / %v (least, half, most of %d), %.1f ms wait, %d near-zero samples of %d",
-		delays[0], delays[len(delays)/2], delays[len(delays)-1], len(delays), (float64(s.waiting.end)-s.waiting.at)/sinceMs, quiet, len(tone)/2)
-	s.mu.Unlock()
+	t.Logf("%s: from phone to speaker %v / %v / %v (least, half, most of %d), %.1f ms wait, %d near-zero samples of %d",
+		name, delays[0], delays[len(delays)/2], delays[len(delays)-1], len(delays), wait(), quiet, len(tone)/2)
 }
