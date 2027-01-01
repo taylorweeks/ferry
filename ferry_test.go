@@ -107,6 +107,12 @@ func TestChoiceWithoutTV(t *testing.T) {
 	if a.setVolume(50) == nil {
 		t.Error("changed the volume of nothing")
 	}
+	r, w := io.Pipe()
+	r.Close() // it ended, but Ferry hasn't noticed yet
+	a.tv.in = w
+	if err := a.setScreens(func(c *Config) { c.TVExtend = false }); err != nil || a.config().TVExtend {
+		t.Error(err)
+	}
 }
 
 // Waiting requests must wake for news, and a slow phone must not block others.

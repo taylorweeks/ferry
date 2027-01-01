@@ -315,7 +315,10 @@ func (a *App) setScreens(change func(*Config)) error {
 		return nil
 	}
 	screen := a.cfg.forTV()
-	return json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &screen})
+	if err := json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &screen}); err != nil {
+		log.Print("the TV's connection just ended: ", err) // the next one starts with this choice
+	}
+	return nil
 }
 
 // setVolume changes how loud the TV is, from 0 to 100.
