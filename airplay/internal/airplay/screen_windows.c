@@ -8,14 +8,14 @@
 #define DT_LOST_LIMIT 5000
 #define DT_TRY_EVERY 30 // ms
 
-static void dt_draw_pointer(HDC dc, int sw, int sh) {
+// Draws the pointer on a picture of the screen that starts at left, top.
+static void dt_draw_pointer(HDC dc, int left, int top, int sw, int sh) {
     CURSORINFO cursor = { .cbSize = sizeof(cursor) };
     ICONINFO icon;
-    if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING) ||
-        cursor.ptScreenPos.x < 0 || cursor.ptScreenPos.x >= sw || cursor.ptScreenPos.y < 0 || cursor.ptScreenPos.y >= sh ||
-        !GetIconInfo(cursor.hCursor, &icon)) return;
-    DrawIconEx(dc, cursor.ptScreenPos.x - (int)icon.xHotspot, cursor.ptScreenPos.y - (int)icon.yHotspot, cursor.hCursor,
-        0, 0, 0, NULL, DI_NORMAL);
+    if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING)) return;
+    int x = cursor.ptScreenPos.x - left, y = cursor.ptScreenPos.y - top;
+    if (x < 0 || x >= sw || y < 0 || y >= sh || !GetIconInfo(cursor.hCursor, &icon)) return;
+    DrawIconEx(dc, x - (int)icon.xHotspot, y - (int)icon.yHotspot, cursor.hCursor, 0, 0, 0, NULL, DI_NORMAL);
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
     if (icon.hbmColor) DeleteObject(icon.hbmColor);
 }
@@ -33,8 +33,9 @@ static RECT dt_fit(int sw, int sh, int w, int h) {
 
 // ---- with the graphics card ----
 
-// Finds the main screen, and the graphics card it is connected to.
-static HRESULT dt_main_screen(IDXGIAdapter1 **adapter, IDXGIOutput1 **output) {
+// Finds a screen by name, or the main one if name is NULL, and the graphics
+// card it is connected to.
+static HRESULT dt_find_screen(const WCHAR *name, IDXGIAdapter1 **adapter, IDXGIOutput1 **output) {
     IDXGIFactory1 *factory = NULL;
     HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory);
     if (FAILED(hr)) return hr;
@@ -45,7 +46,7 @@ static HRESULT dt_main_screen(IDXGIAdapter1 **adapter, IDXGIOutput1 **output) {
         for (UINT o = 0; hr != S_OK && IDXGIAdapter1_EnumOutputs(*adapter, o, &found) == S_OK; o++) {
             DXGI_OUTPUT_DESC desc;
             if (SUCCEEDED(IDXGIOutput_GetDesc(found, &desc)) && desc.AttachedToDesktop &&
-                !desc.DesktopCoordinates.left && !desc.DesktopCoordinates.top)
+                (name ? !wcscmp(name, desc.DeviceName) : !desc.DesktopCoordinates.left && !desc.DesktopCoordinates.top))
                 hr = IDXGIOutput_QueryInterface(found, &IID_IDXGIOutput1, (void **)output);
             RELEASE(found);
         }
@@ -53,6 +54,12 @@ static HRESULT dt_main_screen(IDXGIAdapter1 **adapter, IDXGIOutput1 **output) {
     }
     RELEASE(factory);
     return hr;
+}
+
+// A screen that was unplugged gives way to the main one.
+static HRESULT dt_chosen_screen(DTScreen *s, IDXGIAdapter1 **adapter, IDXGIOutput1 **output) {
+    HRESULT hr = s->name[0] ? dt_find_screen(s->name, adapter, output) : DXGI_ERROR_NOT_FOUND;
+    return SUCCEEDED(hr) ? hr : dt_find_screen(NULL, adapter, output);
 }
 
 static void dt_card_stop(DTScreen *s) {
@@ -80,8 +87,12 @@ static HRESULT dt_resize_ready(DTScreen *s, int sw, int sh) {
 static HRESULT dt_card_start(DTScreen *s) {
     IDXGIAdapter1 *adapter = NULL;
     IDXGIOutput1 *output = NULL;
-    HRESULT hr = dt_main_screen(&adapter, &output);
+    HRESULT hr = dt_chosen_screen(s, &adapter, &output);
     if (FAILED(hr)) return hr;
+    DXGI_OUTPUT_DESC place;
+    IDXGIOutput1_GetDesc(output, &place);
+    s->left = place.DesktopCoordinates.left;
+    s->top = place.DesktopCoordinates.top;
     DXGI_ADAPTER_DESC1 card;
     IDXGIAdapter1_GetDesc1(adapter, &card);
     if (memcmp(&card.AdapterLuid, &s->adapter, sizeof(LUID))) hr = DXGI_ERROR_DEVICE_REMOVED;
@@ -140,7 +151,7 @@ static HRESULT dt_card_start(DTScreen *s) {
 static HRESULT dt_card_open(DTScreen *s) {
     IDXGIAdapter1 *adapter = NULL;
     IDXGIOutput1 *output = NULL;
-    HRESULT hr = dt_main_screen(&adapter, &output);
+    HRESULT hr = dt_chosen_screen(s, &adapter, &output);
     if (FAILED(hr)) return hr;
     RELEASE(output);
     DXGI_ADAPTER_DESC1 card;
@@ -226,7 +237,7 @@ void dt_screen_draw(DTScreen *s) {
         SUCCEEDED(IDXGISurface1_GetDC(surface, FALSE, &dc))) {
         D3D11_TEXTURE2D_DESC size;
         ID3D11Texture2D_GetDesc(s->drawn, &size);
-        dt_draw_pointer(dc, size.Width, size.Height);
+        dt_draw_pointer(dc, s->left, s->top, size.Width, size.Height);
         IDXGISurface1_ReleaseDC(surface, NULL);
     }
     RELEASE(surface);
@@ -352,6 +363,14 @@ static HRESULT dt_gdi_open(DTScreen *s, int sw, int sh) {
 
 static HRESULT dt_gdi_grab(DTScreen *s, BOOL *changed) {
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    DEVMODEW mode = { .dmSize = sizeof(mode) };
+    s->left = s->top = 0; // where the main screen always is
+    if (s->name[0] && EnumDisplaySettingsW(s->name, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth) {
+        s->left = mode.dmPosition.x;
+        s->top = mode.dmPosition.y;
+        sw = mode.dmPelsWidth;
+        sh = mode.dmPelsHeight;
+    }
     if (sw < 2 || sh < 2) return S_OK;
     if (!s->screen || sw != s->now.width || sh != s->now.height) {
         HRESULT hr = dt_gdi_open(s, sw, sh);
@@ -361,11 +380,11 @@ static HRESULT dt_gdi_grab(DTScreen *s, BOOL *changed) {
     s->now = s->before;
     s->before = last;
     // CAPTUREBLT would make the pointer flicker on this PC.
-    if (!BitBlt(s->now.dc, 0, 0, sw, sh, s->screen, 0, 0, SRCCOPY)) {
+    if (!BitBlt(s->now.dc, 0, 0, sw, sh, s->screen, s->left, s->top, SRCCOPY)) {
         dt_gdi_close(s); // Windows hides the screen while it asks for permission or is locked
         return S_OK;
     }
-    dt_draw_pointer(s->now.dc, sw, sh);
+    dt_draw_pointer(s->now.dc, s->left, s->top, sw, sh);
     GdiFlush();
     *changed = s->first || memcmp(s->now.pixels, s->before.pixels, (size_t)sw * sh * 4);
     s->first = FALSE;
@@ -374,7 +393,8 @@ static HRESULT dt_gdi_grab(DTScreen *s, BOOL *changed) {
 
 // ---- either way ----
 
-HRESULT dt_screen_open(DTScreen *s, BOOL card, int width, int height) {
+HRESULT dt_screen_open(DTScreen *s, const WCHAR *name, BOOL card, int width, int height) {
+    lstrcpynW(s->name, name, CCHDEVICENAME);
     SetProcessDPIAware();
     s->width = width;
     s->height = height;

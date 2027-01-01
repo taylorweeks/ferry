@@ -449,12 +449,12 @@ func (a *App) pcState(w http.ResponseWriter, r *http.Request) error {
 		a.wait(r.Context(), v, most)
 	}
 	ips := addresses()
-	addr := a.address(ips)
+	addr, screens := a.address(ips), displays()
 	a.mu.Lock()
 	c := a.cfg
 	s := map[string]any{
 		"v": strconv.FormatUint(a.ver, 10), "version": version, "build": buildNumber(), "update": a.update, "out": copies(a.out, nil), "in": copies(a.in, nil),
-		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings, "name": pcName(), "screen": "",
+		"online": a.online, "paired": c.Paired, "link": "", "addr": addr, "ips": ips, "settings": c.Settings, "name": pcName(), "screen": "", "displays": screens,
 		"tv": map[string]any{"list": append([]airplay.TV{}, a.tv.list...), "scanning": a.tv.scanning, "now": a.tv.now},
 	}
 	if a.phone.now != nil {
@@ -620,6 +620,10 @@ func (a *App) act(what, id, text, value string, on bool) error {
 		a.tvTurn.Lock()
 		defer a.tvTurn.Unlock()
 		a.stopTV()
+	case "tvscreen":
+		return a.showScreen(value)
+	case "identify":
+		identify(displays())
 	case "screenstop":
 		a.stopScreen()
 	case "tvforget":

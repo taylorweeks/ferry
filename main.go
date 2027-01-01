@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version   = "3.9"
+	version   = "3.10"
 	phonePort = "47800" // reachable from the local network, needs the pairing code
 	pcPort    = "47801" // this PC only
 )
@@ -124,7 +124,7 @@ func main() {
 		fatal("Another program is using port " + phonePort + ", so your iPhone couldn't reach Ferry.")
 	}
 
-	a := newApp(cfg)
+	a, opened := newApp(cfg), time.Now()
 	for _, p := range send {
 		if err := a.addPath(p); err != nil {
 			log.Print("add: ", err)
@@ -134,6 +134,7 @@ func main() {
 		a.settle(from)
 		a.applySystemSettings()
 		pruneThumbs()
+		removeUnfinished(a.config().Folder, opened)
 	}()
 	go a.keepCurrent(again)
 	go a.receiveScreens(a.config().Screens)

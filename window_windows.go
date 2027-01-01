@@ -8,6 +8,7 @@ long ferry_window(const wchar_t *loader, const wchar_t *data, const wchar_t *url
 	int height, int black, void **opened);
 void ferry_shape(void *wnd, int width, int height);
 void ferry_close(void *wnd);
+void ferry_number(const wchar_t *number, int left, int top, int height);
 void ferry_front(void *wnd);
 */
 import "C"
@@ -21,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -115,6 +117,16 @@ func (w *ownWindow) run(url, title string, width, height, black int) error {
 		return fmt.Errorf("Windows returned error %08x", uint32(hr))
 	}
 	return nil
+}
+
+// identify shows each screen's number on it for a moment.
+func identify(list []display) {
+	for i, d := range list {
+		go func() {
+			runtime.LockOSThread() // for good: the window belongs to this thread
+			C.ferry_number((*C.wchar_t)(unsafe.Pointer(u16(strconv.Itoa(i+1)))), C.int(d.X), C.int(d.Y), C.int(d.H))
+		}()
+	}
 }
 
 // borrowWindow uses Edge or the usual browser on a PC without WebView2.

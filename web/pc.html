@@ -158,6 +158,14 @@ progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
 .empty p{max-width:44ch}
 #none{border:1px solid var(--line);border-radius:12px;padding-block:72px}
 
+/* which screen to show, laid out as in Windows' settings */
+.map{display:grid;place-items:center;padding:26px 20px;background:var(--fill)}
+.map>div{position:relative;max-width:100%}
+.map button{position:absolute;border:2px solid var(--page);border-radius:7px;padding:0;height:auto;min-width:0;background:var(--fill2);box-shadow:none;font:600 24px var(--title)}
+.map button:hover{background:color-mix(in srgb,var(--fill2),var(--ink) 12%)}
+.map button[aria-checked=true]{background:var(--accent);color:var(--on)}
+.map button:focus-visible{outline-offset:0;z-index:1}
+
 /* what's showing now */
 .stage{background:var(--live);color:#fff;border-radius:12px;padding:24px 26px;margin-bottom:12px;--accent:#fff}
 .stage p{margin:4px 0 18px;max-width:60ch;color:rgb(255 255 255/.78)}
@@ -289,6 +297,10 @@ dialog>p,.empty p,#hint{text-wrap:balance}
     <div class="part" style="margin-top:20px">
       <div class="head"><h2>This PC to your TV</h2><small class="wait" id="tvLook"></small></div>
       <div id="tvStage" class="stage" hidden></div>
+      <div id="screens" class="card" style="margin-bottom:12px" hidden>
+        <div class="map"><div id="map" role="radiogroup" aria-label="Screen to show on the TV"></div></div>
+        <div class="row"><p class="grow" id="screenName"></p><button id="identify">Identify</button></div>
+      </div>
       <div id="tvPick" class="card">
         <ul id="tvs"></ul>
         <div class="empty" id="tvNone"><svg><use href="#i-tv"/></svg><h3></h3><p></p></div>
@@ -505,6 +517,23 @@ const look = () => { if (!S || ['', 'error'].includes(S.tv.now.status)) post('/d
 const tvName = t => /^AppleTV/.test(t.model) ? 'Apple TV' : t.model;
 const again = pair => () => act('tvstart', { id: S.tv.now.tv.id, value: S.tv.now.tv.id ? '' : S.tv.now.tv.ip, on: !!pair });
 const stopTV = () => act('tvstop');
+function drawScreens() {
+  const list = S.displays, many = list.length > 1;
+  $('screens').hidden = !many;
+  if (!many) return;
+  let at = list.findIndex(d => d.id === S.settings.tvScreen);
+  if (at < 0) at = Math.max(0, list.findIndex(d => d.main)); // it isn't chosen, or is unplugged
+  const left = Math.min(...list.map(d => d.x)), top = Math.min(...list.map(d => d.y));
+  const w = Math.max(...list.map(d => d.x + d.w)) - left, h = Math.max(...list.map(d => d.y + d.h)) - top, part = (n, of) => 100 * n / of + '%';
+  $('map').style.cssText = `aspect-ratio:${w}/${h};width:${Math.min(440, 190 * w / h)}px`;
+  const about = (d, i) => `Screen ${i + 1}, ${d.w} × ${d.h}${d.main ? ', main screen' : ''}`;
+  $('map').replaceChildren(...list.map((d, i) => {
+    const b = el('button', { type: 'button', role: 'radio', ariaChecked: String(i === at), ariaLabel: about(d, i), title: about(d, i), textContent: i + 1, onclick: () => act('tvscreen', { value: d.id }) });
+    Object.assign(b.style, { left: part(d.x - left, w), top: part(d.y - top, h), width: part(d.w, w), height: part(d.h, h) });
+    return b;
+  }));
+  $('screenName').replaceChildren(S.tv.now.status === 'on' ? 'On the TV now' : 'Show this screen on the TV', el('small', { textContent: about(list[at], at) }));
+}
 function drawTV() {
   const { list, scanning, now } = S.tv, st = now.status, name = now.tv.name;
   $('onTV').hidden = st !== 'on';
@@ -538,6 +567,7 @@ function draw() {
   if (changed('qr', [S.link, S.ips])) drawQR();
   if (changed('out', S.out)) drawOut();
   if (changed('in', S.in)) drawIn();
+  if (changed('displays', [S.displays, S.settings.tvScreen, S.tv.now.status])) drawScreens();
   if (changed('tv', [S.tv, S.settings.tvSound])) drawTV();
   if (changed('screen', [S.screen, S.name, S.settings.screens])) {
     $('phoneOn').hidden = !S.screen; $('phoneHow').hidden = !!S.screen || !S.settings.screens;
@@ -589,6 +619,7 @@ $('say').onsubmit = e => { e.preventDefault(); const t = $('text').value; if (!t
 $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } };
 $('change').onclick = async () => { $('change').disabled = true; await act('pickfolder'); $('change').disabled = false };
 $('onTV').onclick = stopTV;
+$('identify').onclick = () => act('identify');
 $('phoneStop').onclick = () => act('screenstop');
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };

@@ -9,6 +9,7 @@ Ferry changed it in December 2026 and January 2027. doubletake runs on several s
 - `alac.go`: makes the same bytes as before in half the time.
 - `session.go`: allows for Wi-Fi delays on Windows too, where doubletake only did so on Linux.
 - `latency.go`: the picture's delay follows how long this PC and the network need, and sound on Wi-Fi starts closer to the picture.
+- `screen_windows.c`: reads any of the PC's screens, and can change to another while it's on the TV.
 - `pace.go` and `video_windows.go`: pictures are taken when Windows draws them, and keep that time, instead of whenever a timer fires.
 - `priority_windows.go`: asks Windows to send the picture and the sound ahead of other traffic.
 - `audio_windows.c`: follows the sound when it moves to other speakers, and plays a phone's sound.

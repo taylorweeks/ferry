@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"ferry/airplay"
+	"ferry/keep"
 )
 
 type Config struct {
@@ -43,7 +44,8 @@ type Settings struct {
 	TVSound   bool   `json:"tvSound"`
 	TVSmooth  bool   `json:"tvSmooth"`
 	TVCard    bool   `json:"tvCard"`
-	Screens   bool   `json:"screens"` // iPhones can show their screen here
+	TVScreen  string `json:"tvScreen"` // Windows' name of the screen to show, or empty for the main one
+	Screens   bool   `json:"screens"`  // iPhones can show their screen here
 }
 
 // toggle finds the switch that the window calls name.
@@ -93,11 +95,17 @@ func oldFolder() string { return filepath.Join(downloadsDir(), "Ferry") }
 
 func saveConfig(c Config) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
-	p := filepath.Join(dataDir(), "config.json")
-	if err := os.WriteFile(p+".new", b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(p+".new", p)
+	return keep.File(filepath.Join(dataDir(), "config.json"), b)
+}
+
+// display is one of this PC's screens, in the pixels of the whole desktop.
+type display struct {
+	ID   string `json:"id"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
+	W    uint32 `json:"w"`
+	H    uint32 `json:"h"`
+	Main bool   `json:"main"`
 }
 
 // Item is one file or piece of text that crossed, or is waiting to.
@@ -156,6 +164,13 @@ func (a *App) changedLocked() {
 	a.ver++
 	close(a.news)
 	a.news = make(chan struct{})
+}
+
+// changed wakes everything waiting for news.
+func (a *App) changed() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changedLocked()
 }
 
 // wait returns when something is newer than version v, or after max.
@@ -412,6 +427,23 @@ func store(dir string, r io.Reader, want int64) (path string, n int64, err error
 		os.Remove(f.Name())
 	}
 	return f.Name(), n, err
+}
+
+var unfinished = regexp.MustCompile(`^incoming-\d+\.part$`)
+
+// removeUnfinished clears away what store was still writing when Ferry closed.
+func removeUnfinished(dir string, before time.Time) {
+	l, _ := os.ReadDir(dir)
+	for _, e := range l {
+		if !unfinished.MatchString(e.Name()) {
+			continue
+		}
+		if st, err := e.Info(); err == nil && st.Mode().IsRegular() && st.ModTime().Before(before) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				log.Print(err)
+			}
+		}
+	}
 }
 
 // save stores a finished file under its own name.

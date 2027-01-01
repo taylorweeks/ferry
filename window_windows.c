@@ -221,6 +221,53 @@ void ferry_shape(HWND wnd, int width, int height) {
     SetWindowPos(wnd, NULL, (room.left + room.right - w) / 2, (room.top + room.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static LRESULT CALLBACK on_number(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT paint;
+        RECT all;
+        wchar_t number[8];
+        HDC dc = BeginPaint(wnd, &paint);
+        GetClientRect(wnd, &all);
+        HFONT font = CreateFontW(-all.bottom * 6 / 10, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        HGDIOBJ before = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        GetWindowTextW(wnd, number, 8);
+        DrawTextW(dc, number, -1, &all, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, before);
+        DeleteObject(font);
+        EndPaint(wnd, &paint);
+        return 0;
+    }
+    case WM_TIMER:
+        DestroyWindow(wnd);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+// ferry_number shows a number in the corner of a screen for a moment. The
+// thread must be its own.
+void ferry_number(const wchar_t *number, int left, int top, int height) {
+    WNDCLASSEXW class = {
+        .cbSize = sizeof(class), .lpfnWndProc = on_number, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"FerryNumber",
+        .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .hbrBackground = CreateSolidBrush(RGB(0x0e, 0x5f, 0x73)),
+    };
+    if (!RegisterClassExW(&class)) DeleteObject(class.hbrBackground); // it's there from last time
+    int side = height / 5, edge = height / 30;
+    HWND wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.lpszClassName, number, WS_POPUP,
+        left + edge, top + height - side - 2 * edge, side, side, NULL, NULL, class.hInstance, NULL);
+    if (!wnd) return;
+    ShowWindow(wnd, SW_SHOWNOACTIVATE);
+    SetTimer(wnd, 1, 3000, NULL);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+}
+
 void ferry_close(HWND wnd) { PostMessageW(wnd, WM_CLOSE, 0, 0); }
 
 // ferry_front brings the window in front of the others.

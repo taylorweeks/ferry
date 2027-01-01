@@ -34,7 +34,7 @@ Open **Settings > Apps** in Windows, find Ferry, and uninstall it. Files that ca
 
 ![Connecting to a TV](docs/tv.png)
 
-Open **AirPlay**, pick your TV, and type the code it shows the first time. The picture is 1080p at 60 pictures a second, or 30 on an Apple TV from before 2015. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
+Open **AirPlay**, pick your TV, and type the code it shows the first time. The picture is 1080p at 60 pictures a second, or 30 on an Apple TV from before 2015. With several screens, pick the one to show on the map there, also while it's on the TV. If it looks wrong, turn off "Use the graphics card" on the same page. Netflix, Apple TV+ and similar apps block copying, so they show up black. Apple TV 3rd generation gets the picture without sound.
 
 If something goes wrong, `%APPDATA%\Ferry\airplay.log` says what happened.
 
@@ -46,7 +46,7 @@ If something goes wrong, `%APPDATA%\Ferry\ferry.log` says what happened.
 
 ## Development
 
-You need Go 1.25 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
+You need Go 1.26 or newer and a MinGW-w64 C compiler. Run `./build.sh`. Run the tests with `go test ./...` on Mac or Linux. A copy you build yourself doesn't install or update itself.
 
 Each push to `main` is built, tested and published by `.github/workflows/build.yml`.
 

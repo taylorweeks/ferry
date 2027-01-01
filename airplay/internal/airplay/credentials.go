@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ferry/keep"
 )
 
 // SavedCredentials is one saved pairing.
@@ -148,5 +150,5 @@ func (cs *CredentialStore) SavePairing(c *AirPlayClient) error {
 	if err := os.MkdirAll(filepath.Dir(cs.path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(cs.path, data, 0o600)
+	return keep.File(cs.path, data)
 }

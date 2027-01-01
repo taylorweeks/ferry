@@ -3,8 +3,9 @@ package airplay
 /*
 #cgo LDFLAGS: -lmfuuid -ld3d11 -ldxgi -ldxguid -lole32 -luser32 -lgdi32 -lwinmm -lavrt
 #include <stdint.h>
+#include <wchar.h>
 typedef struct DTVideo DTVideo;
-DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
+DTVideo *dt_video_open(const wchar_t *screen, int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
 	int32_t *status, const char **stage);
 void dt_video_close(DTVideo *video);
 int32_t dt_video_grab(DTVideo *video, int *changed, int64_t *age);
@@ -26,6 +27,8 @@ import (
 	"runtime"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -50,6 +53,8 @@ const (
 
 	oldest = 100 * time.Millisecond // a picture that Windows drew longer ago is counted from now
 )
+
+var errOtherScreen = errors.New("another screen was chosen")
 
 func hresult(what string, status C.int32_t) error {
 	return fmt.Errorf("%s: HRESULT 0x%08x", what, uint32(status))
@@ -81,6 +86,10 @@ func (v *Video) capture(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if errors.Is(err, errOtherScreen) {
+			i = first - 1
+			continue
+		}
 		log.Printf("showing the screen with %s: %v", ways[i].name, err)
 		if time.Since(began) > steady {
 			i = first - 1 // the graphics card or screen has changed
@@ -102,7 +111,12 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 	kbps := v.kbps.Load()
 	var status C.int32_t
 	var stage *C.char
-	enc := C.dt_video_open(w.read, w.encode, C.int(v.width), C.int(v.height), C.int(v.fps), C.int(kbps*1000), C.int(gop), &status, &stage)
+	screen := *v.screen.Load()
+	name, err := windows.UTF16PtrFromString(screen)
+	if err != nil {
+		return err
+	}
+	enc := C.dt_video_open((*C.wchar_t)(unsafe.Pointer(name)), w.read, w.encode, C.int(v.width), C.int(v.height), C.int(v.fps), C.int(kbps*1000), C.int(gop), &status, &stage)
 	if enc == nil {
 		return hresult(C.GoString(stage), status)
 	}
@@ -245,6 +259,9 @@ func (v *Video) captureBy(ctx context.Context, w way) error {
 		}
 		if l.status < 0 {
 			return hresult("read the screen", l.status)
+		}
+		if *v.screen.Load() != screen {
+			return errOtherScreen
 		}
 		now := time.Now()
 		if l.changed {

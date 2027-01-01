@@ -223,8 +223,9 @@ void dt_video_close(DTVideo *v) {
     free(v);
 }
 
-// read_card and encode_card choose where each half of the work happens.
-DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
+// screen names the one to read, or is empty for the main one. read_card and
+// encode_card choose where each half of the work happens.
+DTVideo *dt_video_open(const WCHAR *screen, int read_card, int encode_card, int width, int height, int fps, int bitrate, int gop,
         int32_t *status, const char **stage) {
     DTVideo *v = calloc(1, sizeof(*v));
     if (!v) {
@@ -246,7 +247,7 @@ DTVideo *dt_video_open(int read_card, int encode_card, int width, int height, in
     v->loaded = SUCCEEDED(hr);
     if (SUCCEEDED(hr)) {
         *stage = "read the screen";
-        hr = dt_screen_open(&v->screen, read_card, width, height);
+        hr = dt_screen_open(&v->screen, screen, read_card, width, height);
     }
     if (SUCCEEDED(hr)) {
         *stage = "start the video encoder";

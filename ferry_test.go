@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"io"
@@ -62,6 +64,9 @@ func TestTV(t *testing.T) {
 	if a.answerTV("1234") == nil {
 		t.Error("took a code with no TV waiting")
 	}
+	if a.showScreen(`\\.\DISPLAY9`) == nil || a.cfg.TVScreen != "" {
+		t.Error("took a screen that isn't there")
+	}
 	a.tv.run, a.tv.now = 7, tvStatus{Status: "connecting"}
 	a.tvEvent(6, tvEvent{Event: "on"})
 	if a.tv.now.Status != "connecting" {
@@ -76,6 +81,19 @@ func TestTV(t *testing.T) {
 	a.foundTV(airplay.TV{ID: "1", Name: "B"})
 	if len(a.tv.list) != 1 || a.tv.list[0].Name != "B" {
 		t.Error(a.tv.list)
+	}
+}
+
+// Codes and choices of a screen go to the second copy on one line each. A code
+// can be any password.
+func TestOrders(t *testing.T) {
+	a := testApp(t)
+	r, w := io.Pipe()
+	a.tv.in, a.tv.now = w, tvStatus{Status: "password"}
+	go a.answerTV(` {"screen":"x"} `)
+	var got tvOrder
+	if err := json.NewDecoder(r).Decode(&got); err != nil || got.Screen != nil || got.Code == nil || *got.Code != `{"screen":"x"}` {
+		t.Error(got, err)
 	}
 }
 
@@ -171,6 +189,24 @@ func TestPackedConverter(t *testing.T) {
 	}
 	if b, err := io.ReadAll(r); err != nil || !bytes.HasPrefix(b, []byte("\x00asm")) {
 		t.Error(len(b), err)
+	}
+}
+
+// Ferry can be closed while a file arrives. Only its own leftovers may go.
+func TestUnfinished(t *testing.T) {
+	dir, start := t.TempDir(), time.Now()
+	old := start.Add(-time.Minute)
+	for name, at := range map[string]time.Time{"incoming-123.part": old, "incoming-456.part": start.Add(time.Second), "incoming-mine.part": old, "film.part": old} {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(p, nil, 0o600), os.Chtimes(p, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeUnfinished(dir, start)
+	for name, want := range map[string]bool{"incoming-123.part": false, "incoming-456.part": true, "incoming-mine.part": true, "film.part": true} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s is there: %v", name, err == nil)
+		}
 	}
 }
 

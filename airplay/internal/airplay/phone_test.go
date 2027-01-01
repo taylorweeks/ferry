@@ -529,3 +529,40 @@ func TestSendScreen(t *testing.T) {
 		}
 	}
 }
+
+// A phone can claim that billions of numbers follow in a few bytes.
+func TestPictureSettingsEnd(t *testing.T) {
+	endless := func(w *bitWriter) { w.write(0, 31); w.write(1, 1); w.write(0xffffffff>>1, 31) }
+	order, timing := bitWriter{}, bitWriter{}
+	for _, w := range []*bitWriter{&order, &timing} {
+		w.write(0x67, 8)
+		w.write(66, 8)
+		w.write(0, 16)
+		w.write(3, 2)
+	}
+	order.write(2, 3) // the order of pictures, by a list
+	order.write(0, 1)
+	order.write(3, 2)
+	endless(&order)
+	timing.write(1, 1) // the order, by numbers
+	timing.write(3, 2) // of some size, with no references
+	timing.write(0, 1) //
+	timing.write(3, 2) // width and height
+	timing.write(4, 3) // whole pictures, no crop
+	timing.write(1, 1) // and then more
+	timing.write(0, 5) // none of that
+	timing.write(1, 1) // but limits on the bits
+	endless(&timing)
+	for name, w := range map[string]*bitWriter{"order": &order, "timing": &timing} {
+		w.finish()
+		sps := append(w.buf, 1, 2, 3, 4)
+		c := binary.BigEndian.AppendUint16([]byte{1, 66, 0, 0, 0xff, 0xe1}, uint16(len(sps)))
+		done := make(chan struct{})
+		go func() { showAtOnce(append(append(c, sps...), 1, 0, 1, 8)); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Errorf("%s: it doesn't end", name)
+		}
+	}
+}
