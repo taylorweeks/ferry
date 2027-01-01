@@ -37,7 +37,8 @@ button.ib{color:var(--soft);width:30px;height:30px;padding:0;flex:none;border-ra
 button.ib svg{width:17px;height:17px}
 button.ib:hover{background:var(--fill2);color:var(--ink)}
 button:disabled{opacity:.5;cursor:default}
-input,textarea,select{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:0 12px;height:36px}
+input,textarea,select{background-color:var(--card);border:1px solid var(--line);border-radius:7px;padding:0 12px;height:36px}
+select{appearance:none;padding-right:34px;cursor:pointer;background:var(--card) no-repeat right 11px center/12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23808789' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5L6 6l4.500-4.500'/%3E%3C/svg%3E")}
 ::placeholder{color:var(--soft);opacity:1}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 main:focus{outline:none}
@@ -158,12 +159,22 @@ progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
 .empty p{max-width:44ch}
 #none{border:1px solid var(--line);border-radius:12px;padding-block:72px}
 
+/* the TV's volume */
+.volume{display:flex;align-items:center;gap:14px;margin:0 0 18px;max-width:420px;color:#fff}
+.volume output{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+.stage .volume input{appearance:none;flex:1;min-width:0;height:32px;padding:0;border:0;background:none;cursor:pointer}
+.stage .volume input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--at),rgb(255 255 255/.28) var(--at))}
+.stage .volume input::-webkit-slider-thumb{appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgb(0 0 0/.35)}
+
 /* which screen to show, laid out as in Windows' settings */
 .map{display:grid;place-items:center;padding:26px 20px;background:var(--fill)}
 .map>div{position:relative;max-width:100%}
 .map button{position:absolute;border:2px solid var(--page);border-radius:7px;padding:0;height:auto;min-width:0;background:var(--fill2);box-shadow:none;font:600 24px var(--title)}
 .map button:hover{background:color-mix(in srgb,var(--fill2),var(--ink) 12%)}
 .map button[aria-checked=true]{background:var(--accent);color:var(--on)}
+#map .own{border-style:solid;font-size:19px}
+#map .soon{background:none;border:2px dashed var(--accent);color:var(--accent)}
+#map button:disabled{opacity:1;color:var(--soft)}
 .map button:focus-visible{outline-offset:0;z-index:1}
 
 /* what's showing now */
@@ -224,6 +235,7 @@ dialog>p,.empty p,#hint{text-wrap:balance}
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M13 4h7v7M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
 </svg>
 <aside>
@@ -299,7 +311,8 @@ dialog>p,.empty p,#hint{text-wrap:balance}
       <div id="tvStage" class="stage" hidden></div>
       <div id="screens" class="card" style="margin-bottom:12px" hidden>
         <div class="map"><div id="map" role="radiogroup" aria-label="Screen to show on the TV"></div></div>
-        <div class="row"><p class="grow" id="screenName"></p><button id="identify">Identify</button></div>
+        <div class="row"><p class="grow" id="screenName"></p><button id="arrange" hidden>Arrange</button><button id="identify">Identify</button></div>
+        <div class="row"><label class="grow" for="multi">Multiple displays<small id="multiAbout"></small></label><select id="multi"><option value="">Duplicate this screen</option><option value="1">Extend desktop to the TV</option></select></div>
       </div>
       <div id="tvPick" class="card">
         <ul id="tvs"></ul>
@@ -337,7 +350,8 @@ dialog>p,.empty p,#hint{text-wrap:balance}
       <div class="row"><p class="grow">Connect another iPhone or iPad, or show the code again<small>Files go straight over your Wi-Fi and aren't encrypted, so use Ferry at home, not on public Wi-Fi.</small></p><button id="again">Show the code</button></div>
       <div data-sets="clip"></div>
       <div class="row"><p class="grow">Disconnect every phone<small>They'll have to scan a new code. Shortcuts you made will need the new address.</small></p><button id="unpair">Disconnect all</button></div></div></div>
-    <div class="part"><div class="head"><h2>Your TV</h2></div><div class="card"><div class="row"><p class="grow">Forget the TVs this PC has paired with</p><button id="forget">Forget TVs</button></div></div></div>
+    <div class="part"><div class="head"><h2>Your TV</h2></div><div class="card"><div class="row"><p class="grow">Forget the TVs this PC has paired with</p><button id="forget">Forget TVs</button></div>
+      <div class="row" id="extraRow" hidden><p class="grow">Remove the display driver<small>It's for "Extend desktop to the TV". Windows will ask for permission.</small></p><button id="exOff">Remove</button></div></div></div>
     <div class="part"><div class="head"><h2>Updates</h2></div><div class="card"><div class="row"><p class="grow">Ferry updates itself when you aren't using it<small id="ver"></small></p><button id="look">Check now</button></div></div></div>
   </section>
 </main>
@@ -354,6 +368,10 @@ dialog>p,.empty p,#hint{text-wrap:balance}
     <li>Turn off any VPN on the PC and the iPhone.</li></ul>
   <p id="ipBox" hidden><label>Still stuck? This PC has more than one address. Try another, then scan the code again.<br><select id="ip" style="margin-top:8px;color:var(--ink)"></select></label></p>
   <div class="end"><button class="main" data-close autofocus>Done</button></div></dialog>
+<dialog id="extra" aria-labelledby="exT"><h2 id="exT">Give the TV a screen of its own?</h2>
+  <p>You can then drag windows onto the TV, as with any other screen. Windows needs a small display driver for that, by Amyuni Technologies and signed by Microsoft. It will ask for permission once.</p>
+  <p>The extra screen is only there while it's on the TV. You can remove the driver in Settings.</p>
+  <div class="end"><button data-close>Not now</button><button class="main" id="exYes" autofocus>Add the driver</button></div></dialog>
 <dialog id="sure" aria-labelledby="sT"><h2 id="sT">Disconnect every phone?</h2><p>You'll need to scan a new code to use Ferry again.</p><div class="end"><button id="yes">Disconnect all</button><button class="main" data-close autofocus>Keep connected</button></div></dialog>
 <div id="toast" role="status"></div>
 
@@ -518,21 +536,46 @@ const tvName = t => /^AppleTV/.test(t.model) ? 'Apple TV' : t.model;
 const again = pair => () => act('tvstart', { id: S.tv.now.tv.id, value: S.tv.now.tv.id ? '' : S.tv.now.tv.ip, on: !!pair });
 const stopTV = () => act('tvstop');
 function drawScreens() {
-  const list = S.displays, many = list.length > 1;
-  $('screens').hidden = !many;
-  if (!many) return;
-  let at = list.findIndex(d => d.id === S.settings.tvScreen);
-  if (at < 0) at = Math.max(0, list.findIndex(d => d.main)); // it isn't chosen, or is unplugged
+  const own = S.settings.tvExtend, on = S.tv.now.status === 'on', mine = S.displays.filter(d => !d.extra);
+  $('screens').hidden = !mine.length;
+  if (!mine.length) return;
+  let at = mine.findIndex(d => d.id === S.settings.tvScreen);
+  if (at < 0) at = Math.max(0, mine.findIndex(d => d.main)); // it isn't chosen, or is unplugged
+  // The TV's own screen only exists while it's on the TV. Until then, show where it will go.
+  const tv = own && (S.displays.find(d => d.extra) || { x: Math.max(...mine.map(d => d.x + d.w)), y: 0, w: 1920, h: 1080, soon: true });
+  const list = tv ? [...mine, tv] : mine;
   const left = Math.min(...list.map(d => d.x)), top = Math.min(...list.map(d => d.y));
   const w = Math.max(...list.map(d => d.x + d.w)) - left, h = Math.max(...list.map(d => d.y + d.h)) - top, part = (n, of) => 100 * n / of + '%';
-  $('map').style.cssText = `aspect-ratio:${w}/${h};width:${Math.min(440, 190 * w / h)}px`;
-  const about = (d, i) => `Screen ${i + 1}, ${d.w} × ${d.h}${d.main ? ', main screen' : ''}`;
+  $('map').style.cssText = `aspect-ratio:${w}/${h};width:${Math.min(440, 150 * w / h)}px`;
+  const about = d => d === tv ? 'The TV\'s own screen, next to yours' : `Screen ${mine.indexOf(d) + 1}, ${d.w} × ${d.h}${d.main ? ', main screen' : ''}`;
+  const chosen = tv || mine[at];
   $('map').replaceChildren(...list.map((d, i) => {
-    const b = el('button', { type: 'button', role: 'radio', ariaChecked: String(i === at), ariaLabel: about(d, i), title: about(d, i), textContent: i + 1, onclick: () => act('tvscreen', { value: d.id }) });
+    const b = el('button', { type: 'button', role: 'radio', ariaChecked: String(d === chosen), ariaLabel: about(d), title: about(d), textContent: d === tv ? 'TV' : i + 1, disabled: own && d !== tv,
+      className: d === tv ? d.soon ? 'own soon' : 'own' : '', onclick: () => { if (d !== tv) act('tvscreen', { value: d.id }) } });
     Object.assign(b.style, { left: part(d.x - left, w), top: part(d.y - top, h), width: part(d.w, w), height: part(d.h, h) });
     return b;
   }));
-  $('screenName').replaceChildren(S.tv.now.status === 'on' ? 'On the TV now' : 'Show this screen on the TV', el('small', { textContent: about(list[at], at) }));
+  $('screenName').replaceChildren(on ? 'On the TV now' : 'Show this on the TV', el('small', { textContent: about(chosen) }));
+  $('arrange').hidden = !own || !on;
+  $('multi').value = own ? '1' : '';
+  $('multiAbout').textContent = own ? 'The TV is a screen of its own. Drag windows onto it.' : 'The TV shows the same as the screen you pick above.';
+}
+// ----- the TV's volume -----
+let volT, volNext = null;
+function volume(at) {
+  const i = el('input', { id: 'vol', type: 'range', min: 0, max: 100, ariaLabel: 'TV volume', oninput: e => { paintVolume(e.target.value); sendVolume(e.target.value) } });
+  const box = el('div', { className: 'volume' }, ico('sound'), i, el('output', { id: 'volN' }));
+  i.value = at; i.style.setProperty('--at', at + '%'); box.lastChild.textContent = at;
+  return box;
+}
+const paintVolume = at => { $('vol').style.setProperty('--at', at + '%'); $('volN').textContent = at };
+// While it's being dragged, the slider leads and the TV follows a few times a second.
+const showVolume = at => { const i = $('vol'); if (i && !volT && +i.value !== at) { i.value = at; paintVolume(at) } };
+function sendVolume(at) {
+  volNext = at;
+  if (volT) return;
+  const go = () => { if (volNext === null) return volT = null; act('tvvolume', { value: volNext }); volNext = null; volT = setTimeout(go, 120) };
+  go();
 }
 function drawTV() {
   const { list, scanning, now } = S.tv, st = now.status, name = now.tv.name;
@@ -546,10 +589,11 @@ function drawTV() {
   $('tvNone').hidden = list.length > 0;
   $('tvNone').querySelector('h3').textContent = scanning ? 'Looking for TVs' : 'No TVs found';
   $('tvNone').querySelector('p').textContent = scanning ? 'This takes a few seconds.' : 'Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn\'t listed" below.';
-  if (!st || !changed('stage', now)) return;
+  if (st === 'on') showVolume(now.volume);
+  if (!st || !changed('stage', { ...now, volume: 0 })) return;
   const box = $('tvStage'), acts = (...b) => el('div', { className: 'acts' }, ...b);
   if (st === 'connecting') box.replaceChildren(el('p', { className: 'wait', textContent: `Connecting to ${name}` }), acts(btn('Cancel', stopTV)));
-  if (st === 'on') box.replaceChildren(el('h2', { textContent: `Your screen is on ${name}` }), el('p', { textContent: S.settings.tvSound && !now.sound ? 'Sound isn\'t reaching the TV, so it only plays on this PC.' : 'You can close this window. It keeps going until you stop it.' }), acts(btn('Stop showing on TV', stopTV, 'main')));
+  if (st === 'on') box.replaceChildren(el('h2', { textContent: `Your screen is on ${name}` }), el('p', { textContent: S.settings.tvSound && !now.sound ? 'Sound isn\'t reaching the TV, so it only plays on this PC.' : 'You can close this window. It keeps going until you stop it.' }), now.sound ? volume(now.volume) : '', acts(btn('Stop showing on TV', stopTV, 'main')));
   if (st === 'error') box.replaceChildren(el('h2', { textContent: now.dropped ? `Lost ${name}` : `Couldn't connect to ${name}` }), el('p', { textContent: now.error }), acts(now.again ? btn('Pair again', again(true), 'main') : btn('Try again', again(false), 'main'), btn('Choose another TV', stopTV)));
   if (st === 'pin' || st === 'password') {
     const pin = st === 'pin', i = el('input', { id: 'tvCode', type: 'text', inputMode: pin ? 'numeric' : 'text', autocomplete: 'off', spellcheck: false, maxLength: pin ? 8 : 64, ariaLabel: pin ? 'Code' : 'Password' });
@@ -567,13 +611,14 @@ function draw() {
   if (changed('qr', [S.link, S.ips])) drawQR();
   if (changed('out', S.out)) drawOut();
   if (changed('in', S.in)) drawIn();
-  if (changed('displays', [S.displays, S.settings.tvScreen, S.tv.now.status])) drawScreens();
+  if (changed('displays', [S.displays, S.settings.tvScreen, S.settings.tvExtend, S.tv.now.status])) drawScreens();
   if (changed('tv', [S.tv, S.settings.tvSound])) drawTV();
   if (changed('screen', [S.screen, S.name, S.settings.screens])) {
     $('phoneOn').hidden = !S.screen; $('phoneHow').hidden = !!S.screen || !S.settings.screens;
     $('phoneName').textContent = `Showing ${S.screen}`; $('pcName').textContent = S.name;
   }
   if (changed('set', S.settings)) drawSettings();
+  $('extraRow').hidden = !S.extraDriver;
   if (changed('fresh', S.update)) {
     const ready = S.update === 'ready';
     $('fresh').hidden = !S.update;
@@ -620,6 +665,16 @@ $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isCompos
 $('change').onclick = async () => { $('change').disabled = true; await act('pickfolder'); $('change').disabled = false };
 $('onTV').onclick = stopTV;
 $('identify').onclick = () => act('identify');
+$('arrange').onclick = () => act('arrange');
+const extend = async on => { $('multi').disabled = true; await act('tvextend', { on }); $('multi').disabled = false; drawScreens() };
+$('multi').onchange = e => {
+  const on = !!e.target.value;
+  if (!on || S.extraDriver) return extend(on);
+  e.target.value = ''; // not before there's a driver
+  $('extra').showModal();
+};
+$('exYes').onclick = () => { $('extra').close(); extend(true) };
+$('exOff').onclick = async () => { $('exOff').disabled = true; await act('extraremove', {}, 'The display driver is gone.'); $('exOff').disabled = false };
 $('phoneStop').onclick = () => act('screenstop');
 $('forget').onclick = () => act('tvforget', {}, 'TVs forgotten. You\'ll type a new code next time.');
 $('tvAddr').onsubmit = e => { e.preventDefault(); act('tvstart', { value: $('tvIP').value }) };

@@ -58,6 +58,8 @@ type Receiver struct {
 	Sound   func(samples []int16) // 44.1 kHz stereo, only valid during the call
 	End     func()
 
+	deaf bool // takes any sound and ignores it, to be a TV in tests
+
 	mu      sync.Mutex
 	current *phoneCall
 }
@@ -305,6 +307,9 @@ func (c *phoneCall) answer(method, uri string, head map[string]string, body []by
 		}
 		return nil, nil, nil
 	case "SET_PARAMETER":
+		if c.r.deaf {
+			log.Printf("the TV was told %q", body)
+		}
 		if v, ok := strings.CutPrefix(string(body), "volume:"); ok && c.sound != nil {
 			if db, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
 				c.sound.setVolume(db)

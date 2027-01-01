@@ -5,10 +5,13 @@ package main
 // Stand-ins so the shared code can be tested away from Windows.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"ferry/screens"
 )
 
 var fake struct {
@@ -57,8 +60,8 @@ func moveIn(Config, []string) bool { return false }
 
 var trayClosed = make(chan struct{})
 
-func displays() []display { return []display{} }
-func identify([]display)  {}
+func identify([]screens.Screen)    {}
+func asAdministrator(string) error { return errors.New("this needs Windows") }
 
 func keepAwake()    {}
 func dontThrottle() {}

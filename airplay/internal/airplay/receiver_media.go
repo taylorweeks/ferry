@@ -302,6 +302,13 @@ type phoneSound struct {
 }
 
 func (c *phoneCall) startSound(s phoneStream) (dict, error) {
+	if c.r.deaf {
+		data, err := c.listenUDP()
+		if err != nil {
+			return nil, err
+		}
+		return dict{"dataPort": portOf(data), "controlPort": portOf(data)}, nil
+	}
 	if s.Format != 8 || s.Samples != 0 && s.Samples != eldFrame {
 		return nil, fmt.Errorf("sound of type %d with %d samples", s.Format, s.Samples)
 	}

@@ -336,3 +336,26 @@ func TestPace(t *testing.T) {
 		}
 	}
 }
+
+func TestVolume(t *testing.T) {
+	for percent, db := range map[int]float64{0: -144, 1: -29.7, 50: -15, 100: 0} {
+		if got := decibels(percent); math.Abs(got-db) > 1e-9 {
+			t.Errorf("%d%% is %v dB", percent, got)
+		}
+		if got := percentOf(db); got != percent {
+			t.Errorf("%v dB is %d%%", db, got)
+		}
+	}
+	// For a TV that won't change its volume.
+	var l levels
+	pcm := []byte{0x10, 0x27, 0xf0, 0xd8} // 10000, -10000
+	l.apply(pcm)
+	if !bytes.Equal(pcm, []byte{0x10, 0x27, 0xf0, 0xd8}) {
+		t.Errorf("changed % x", pcm)
+	}
+	l.quieter.Store(math.Float64bits(0.1))
+	l.apply(pcm)
+	if !bytes.Equal(pcm, []byte{0xe8, 0x03, 0x18, 0xfc}) { // 1000, -1000
+		t.Errorf("% x", pcm)
+	}
+}

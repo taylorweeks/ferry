@@ -12,3 +12,7 @@ https://www.nuget.org/packages/Microsoft.Web.WebView2
 
 AAC-ELD decoder and tables, after FFmpeg, LGPL-2.1-or-later
 https://ffmpeg.org
+
+USB Mobile Monitor Virtual Display 2.0.0.1 (amyuni-usbmmidd.txt), unchanged, without its installer
+Copyright 2014-2021 Amyuni Technologies Inc.
+https://www.amyuni.com

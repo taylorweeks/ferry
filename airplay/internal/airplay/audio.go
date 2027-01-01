@@ -467,6 +467,7 @@ func (s *MirrorSession) StreamAudio(ctx context.Context, in *AudioCapture) error
 			})
 		}
 
+		s.level.apply(pcm[:])
 		n := encoder.Encode(encoded[:], pcm[:])
 		if len(frames) > redundantCount {
 			spare = frames[0].data

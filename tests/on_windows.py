@@ -119,6 +119,27 @@ except SystemExit: print(phone_window(), open("phone.log").read(), (data / "ferr
 assert phone.wait(20) == 0, open("phone.log").read()
 print("OK  shows an iPhone's screen")
 
+def tv_status(): return state()["tv"]["now"]["status"]
+def extra(): return [d for d in state()["displays"] if d["extra"]]
+def driver(): return "USB Mobile Monitor" in subprocess.run(["pnputil", "/enum-devices", "/class", "Display"], capture_output=True, text=True).stdout
+def show(): ask("/do/tvstart", {"value": "127.0.0.1"}); until(lambda: tv_status() == "on", "the TV couldn't be reached", 40)
+def grows(what):
+    size = received_h264.stat().st_size; until(lambda: received_h264.stat().st_size > size + 2000, what, 15)
+engine = Path("airplay/internal/airplay").resolve(); received_h264 = engine / "tv.h264"
+tv = subprocess.Popen([str(Path("phone.exe").resolve()), "-test.run", "TestTV$"], cwd=engine, env=os.environ | {"TV": "127.0.0.1:7000"}, stdout=open("tv.log", "w"), stderr=subprocess.STDOUT); time.sleep(1)
+try:
+    show(); grows("no picture reaches the TV")
+    subprocess.run([str(there), "--add-screen-driver"], timeout=120, check=True); until(lambda: state()["extraDriver"] and not extra(), "the display driver isn't ready")
+    ask("/do/tvextend", {"on": True}); until(lambda: [(d["w"], d["h"]) for d in extra()] == [(1920, 1080)], "the TV has no screen of its own", 20); grows("its own screen doesn't reach the TV"); print("    ", state()["displays"])
+    ask("/do/tvextend", {"on": False}); until(lambda: not extra(), "its screen stays when it isn't used"); grows("the TV doesn't go back to this screen"); assert tv_status() == "on"
+    ask("/do/tvvolume", {"value": "50"}); until(lambda: "volume: -15.0" in open("tv.log").read(), "the TV's volume doesn't change"); assert state()["tv"]["now"]["volume"] == 50
+    ask("/do/tvextend", {"on": True}); until(extra, "its screen doesn't come back"); ask("/do/tvstop", {}); until(lambda: not extra(), "its screen stays after stopping")
+    show(); until(extra, "its screen isn't there from the start")
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*--airplay*' | Where-Object Name -eq 'Ferry.exe' | ForEach-Object { Stop-Process -Force $_.ProcessId }"])
+    ask("/do/tvextend", {"on": False}); until(lambda: not extra(), "its screen stays after a crash"); ask("/do/tvstop", {})
+except BaseException: print(open("tv.log").read()[-3000:], (data / "airplay.log").read_text("utf-8")); raise
+print((data / "airplay.log").read_text("utf-8")[-600:]); tv.kill(); print("OK  shows this PC on a TV, and gives it a screen of its own")
+
 ask("/do/look", {}); assert not state()["update"], "it wants to update to itself"
 publish(1000001, "newer.exe", "0" * 64); assert refused("/do/look", {}) and not state()["update"], "a damaged update got in"
 publish(1000001, "newer.exe"); ask("/do/look", {}); assert state()["update"] == "ready", state()["update"]
@@ -139,4 +160,5 @@ subprocess.run([str(there), "--uninstall"], timeout=90, check=True)
 until(lambda: build() is None if (data / "config.json").exists() else not there.parent.exists(), "the program is still there")
 assert not data.exists() and not Path(os.environ["LOCALAPPDATA"], "Ferry").exists() and not any(l.exists() for l in links) and listed("DisplayName") is None and "Ferry" not in run_key(), "something was left behind"
 assert received.exists(), "it removed a file from the phone"
+assert not driver(), "the display driver is still there"
 print("OK  uninstalled, and kept what came from the phone"); sys.stdout.flush(); os._exit(0)

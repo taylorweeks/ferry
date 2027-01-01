@@ -64,7 +64,7 @@ func TestTV(t *testing.T) {
 	if a.answerTV("1234") == nil {
 		t.Error("took a code with no TV waiting")
 	}
-	if a.showScreen(`\\.\DISPLAY9`) == nil || a.cfg.TVScreen != "" {
+	if a.showScreen(`\\.\DISPLAY9`) == nil || a.extend(true) == nil || a.cfg.forTV() != "" {
 		t.Error("took a screen that isn't there")
 	}
 	a.tv.run, a.tv.now = 7, tvStatus{Status: "connecting"}
@@ -94,6 +94,24 @@ func TestOrders(t *testing.T) {
 	var got tvOrder
 	if err := json.NewDecoder(r).Decode(&got); err != nil || got.Screen != nil || got.Code == nil || *got.Code != `{"screen":"x"}` {
 		t.Error(got, err)
+	}
+}
+
+// After the second copy has ended, choices are kept for the next time.
+func TestChoiceWithoutTV(t *testing.T) {
+	a := testApp(t)
+	a.tv.now = tvStatus{Status: "error"}
+	if err := a.setScreens(func(c *Config) { c.TVExtend = true }); err != nil || a.config().forTV() != ownScreen {
+		t.Error(err, a.config().forTV())
+	}
+	if a.setVolume(50) == nil {
+		t.Error("changed the volume of nothing")
+	}
+	r, w := io.Pipe()
+	r.Close() // it ended, but Ferry hasn't noticed yet
+	a.tv.in = w
+	if err := a.setScreens(func(c *Config) { c.TVExtend = false }); err != nil || a.config().TVExtend {
+		t.Error(err)
 	}
 }
 

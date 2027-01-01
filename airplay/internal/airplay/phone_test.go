@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -565,4 +566,40 @@ func TestPictureSettingsEnd(t *testing.T) {
 			t.Errorf("%s: it doesn't end", name)
 		}
 	}
+}
+
+// TestTV is a TV that Ferry can show this PC on, for trying it out: TV=:7000 go
+// test -run TestTV. It keeps what it gets in tv.h264.
+func TestTV(t *testing.T) {
+	at := os.Getenv("TV")
+	if at == "" {
+		t.Skip("no TV")
+	}
+	l, err := net.Listen("tcp", at)
+	mustDo(t, err)
+	out, err := os.Create("tv.h264")
+	mustDo(t, err)
+	defer out.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	r := &Receiver{Name: "Test TV", Key: ed25519.NewKeyFromSeed(make([]byte, 32)), deaf: true, Begin: func(string, func()) {}, End: func() {}}
+	start := []byte{0, 0, 0, 1}
+	r.Picture = func(p ScreenPart) error {
+		b := p.Data
+		if p.Settings {
+			n := int(binary.BigEndian.Uint16(b[6:]))
+			m := int(binary.BigEndian.Uint16(b[9+n:]))
+			_, err := out.Write(slices.Concat(start, b[8:8+n], start, b[11+n:11+n+m]))
+			return err
+		}
+		for len(b) > 4 {
+			n := 4 + int(binary.BigEndian.Uint32(b))
+			if _, err := out.Write(append(start, b[4:n]...)); err != nil {
+				return err
+			}
+			b = b[n:]
+		}
+		return nil
+	}
+	r.Serve(ctx, l, false)
 }
