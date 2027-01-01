@@ -66,15 +66,23 @@ type Ask func(kind string) (string, error)
 // or nothing for the main one.
 type Pick func(screen string) (string, error)
 
+// Person is how a connection and the person at this PC hear from each other.
+type Person struct {
+	Ask       Ask
+	Pick      Pick
+	Screens   <-chan string                // chosen later, for Pick
+	Volumes   <-chan int                   // 0 to 100
+	Connected func(name string)            // with the TV's own name; it may run again
+	Started   func(sound bool, volume int) // the picture is on its way, and maybe sound
+}
+
 type sender struct {
-	opt     Options
-	ask     Ask
-	pick    Pick
-	screens <-chan string
-	client  *core.AirPlayClient
-	info    *core.ReceiverInfo
-	store   *core.CredentialStore
-	secret  string
+	Person
+	opt    Options
+	client *core.AirPlayClient
+	info   *core.ReceiverInfo
+	store  *core.CredentialStore
+	secret string
 }
 
 func fail(why Reason, err error) error { return fmt.Errorf("%w: %w", why, err) }
@@ -104,7 +112,7 @@ func (s *sender) password() error {
 	if s.secret != "" {
 		return nil
 	}
-	p, err := s.ask("password")
+	p, err := s.Ask("password")
 	if err != nil {
 		return err
 	}
@@ -117,7 +125,7 @@ func (s *sender) pin() (string, error) {
 	if err := s.client.StartPINDisplay(); err != nil {
 		log.Print("show code: ", err)
 	}
-	return s.ask("pin")
+	return s.Ask("pin")
 }
 
 func (s *sender) save() {
@@ -206,17 +214,14 @@ func (s *sender) pair(ctx context.Context) error {
 }
 
 // Send shows the screen on a TV until ctx ends or the connection fails.
-// screens has what the person chooses later.
-// connected runs with the TV's own name, and may run again.
-// started runs once the picture is on its way; sound says if audio is too.
-func Send(ctx context.Context, opt Options, ask Ask, pick Pick, screens <-chan string, connected func(name string), started func(sound bool)) error {
+func Send(ctx context.Context, opt Options, p Person) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	store, err := core.NewCredentialStore(opt.Creds)
 	if err != nil {
 		return fail(ErrSetup, fmt.Errorf("read saved pairings: %w", err))
 	}
-	s := &sender{opt: opt, ask: ask, pick: pick, screens: screens, store: store}
+	s := &sender{Person: p, opt: opt, store: store}
 	defer func() {
 		if s.client != nil {
 			_ = s.client.Close()
@@ -226,7 +231,7 @@ func Send(ctx context.Context, opt Options, ask Ask, pick Pick, screens <-chan s
 		return err
 	}
 	log.Printf("connected to %s (%s)", s.info.Name, s.info.Model)
-	connected(s.info.Name)
+	s.Connected(s.info.Name)
 	if s.info.RequiresPassword() {
 		if err := s.password(); err != nil {
 			return err
@@ -240,10 +245,10 @@ func Send(ctx context.Context, opt Options, ask Ask, pick Pick, screens <-chan s
 			return fail(ErrSetup, fmt.Errorf("handshake: %w", err))
 		}
 	}
-	return s.stream(ctx, cancel, started)
+	return s.stream(ctx, cancel)
 }
 
-func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started func(bool)) error {
+func (s *sender) stream(ctx context.Context, cancel context.CancelFunc) error {
 	var video *core.Video
 	defer func() {
 		if video != nil {
@@ -258,7 +263,7 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			if !s.opt.Smooth {
 				fps = 30
 			}
-			screen, err := s.pick(s.opt.Screen)
+			screen, err := s.Pick(s.opt.Screen)
 			if err != nil {
 				return fail(ErrScreen, err)
 			}
@@ -289,12 +294,14 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			select {
 			case <-ctx.Done():
 				return
-			case screen := <-s.screens:
-				if name, err := s.pick(screen); err != nil {
+			case screen := <-s.Screens:
+				if name, err := s.Pick(screen); err != nil {
 					log.Print("change the screen: ", err)
 				} else {
 					video.Show(name)
 				}
+			case volume := <-s.Volumes:
+				session.SetVolume(volume)
 			}
 		}
 	}()
@@ -315,7 +322,7 @@ func (s *sender) stream(ctx context.Context, cancel context.CancelFunc, started 
 			defer func() { cancel(); audio.Stop(); <-ended }()
 		}
 	}
-	started(sound)
+	s.Started(sound, session.Volume())
 	err = session.StreamVideo(ctx, video)
 	if ctx.Err() != nil {
 		return nil

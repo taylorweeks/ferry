@@ -159,6 +159,13 @@ progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
 .empty p{max-width:44ch}
 #none{border:1px solid var(--line);border-radius:12px;padding-block:72px}
 
+/* the TV's volume */
+.volume{display:flex;align-items:center;gap:14px;margin:0 0 18px;max-width:420px;color:#fff}
+.volume output{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+.stage .volume input{appearance:none;flex:1;min-width:0;height:32px;padding:0;border:0;background:none;cursor:pointer}
+.stage .volume input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--at),rgb(255 255 255/.28) var(--at))}
+.stage .volume input::-webkit-slider-thumb{appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgb(0 0 0/.35)}
+
 /* which screen to show, laid out as in Windows' settings */
 .map{display:grid;place-items:center;padding:26px 20px;background:var(--fill)}
 .map>div{position:relative;max-width:100%}
@@ -228,6 +235,7 @@ dialog>p,.empty p,#hint{text-wrap:balance}
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M13 4h7v7M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
 </svg>
 <aside>
@@ -552,6 +560,23 @@ function drawScreens() {
   $('multi').value = own ? '1' : '';
   $('multiAbout').textContent = own ? 'The TV is a screen of its own. Drag windows onto it.' : 'The TV shows the same as the screen you pick above.';
 }
+// ----- the TV's volume -----
+let volT, volNext = null;
+function volume(at) {
+  const i = el('input', { id: 'vol', type: 'range', min: 0, max: 100, ariaLabel: 'TV volume', oninput: e => { paintVolume(e.target.value); sendVolume(e.target.value) } });
+  const box = el('div', { className: 'volume' }, ico('sound'), i, el('output', { id: 'volN' }));
+  i.value = at; i.style.setProperty('--at', at + '%'); box.lastChild.textContent = at;
+  return box;
+}
+const paintVolume = at => { $('vol').style.setProperty('--at', at + '%'); $('volN').textContent = at };
+// While it's being dragged, the slider leads and the TV follows a few times a second.
+const showVolume = at => { const i = $('vol'); if (i && !volT && +i.value !== at) { i.value = at; paintVolume(at) } };
+function sendVolume(at) {
+  volNext = at;
+  if (volT) return;
+  const go = () => { if (volNext === null) return volT = null; act('tvvolume', { value: volNext }); volNext = null; volT = setTimeout(go, 120) };
+  go();
+}
 function drawTV() {
   const { list, scanning, now } = S.tv, st = now.status, name = now.tv.name;
   $('onTV').hidden = st !== 'on';
@@ -564,10 +589,11 @@ function drawTV() {
   $('tvNone').hidden = list.length > 0;
   $('tvNone').querySelector('h3').textContent = scanning ? 'Looking for TVs' : 'No TVs found';
   $('tvNone').querySelector('p').textContent = scanning ? 'This takes a few seconds.' : 'Check that your TV is on and on the same Wi-Fi as this PC. Ferry keeps checking, or see "My TV isn\'t listed" below.';
-  if (!st || !changed('stage', now)) return;
+  if (st === 'on') showVolume(now.volume);
+  if (!st || !changed('stage', { ...now, volume: 0 })) return;
   const box = $('tvStage'), acts = (...b) => el('div', { className: 'acts' }, ...b);
   if (st === 'connecting') box.replaceChildren(el('p', { className: 'wait', textContent: `Connecting to ${name}` }), acts(btn('Cancel', stopTV)));
-  if (st === 'on') box.replaceChildren(el('h2', { textContent: `Your screen is on ${name}` }), el('p', { textContent: S.settings.tvSound && !now.sound ? 'Sound isn\'t reaching the TV, so it only plays on this PC.' : 'You can close this window. It keeps going until you stop it.' }), acts(btn('Stop showing on TV', stopTV, 'main')));
+  if (st === 'on') box.replaceChildren(el('h2', { textContent: `Your screen is on ${name}` }), el('p', { textContent: S.settings.tvSound && !now.sound ? 'Sound isn\'t reaching the TV, so it only plays on this PC.' : 'You can close this window. It keeps going until you stop it.' }), now.sound ? volume(now.volume) : '', acts(btn('Stop showing on TV', stopTV, 'main')));
   if (st === 'error') box.replaceChildren(el('h2', { textContent: now.dropped ? `Lost ${name}` : `Couldn't connect to ${name}` }), el('p', { textContent: now.error }), acts(now.again ? btn('Pair again', again(true), 'main') : btn('Try again', again(false), 'main'), btn('Choose another TV', stopTV)));
   if (st === 'pin' || st === 'password') {
     const pin = st === 'pin', i = el('input', { id: 'tvCode', type: 'text', inputMode: pin ? 'numeric' : 'text', autocomplete: 'off', spellcheck: false, maxLength: pin ? 8 : 64, ariaLabel: pin ? 'Code' : 'Password' });

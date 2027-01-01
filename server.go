@@ -623,6 +623,12 @@ func (a *App) act(what, id, text, value string, on bool) error {
 		a.stopTV()
 	case "tvscreen":
 		return a.showScreen(value)
+	case "tvvolume":
+		volume, err := strconv.Atoi(value)
+		if err != nil {
+			return err
+		}
+		return a.setVolume(volume)
 	case "identify":
 		identify(screens.List())
 	case "tvextend":

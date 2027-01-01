@@ -132,6 +132,7 @@ try:
     subprocess.run([str(there), "--add-screen-driver"], timeout=120, check=True); until(lambda: state()["extraDriver"] and not extra(), "the display driver isn't ready")
     ask("/do/tvextend", {"on": True}); until(lambda: [(d["w"], d["h"]) for d in extra()] == [(1920, 1080)], "the TV has no screen of its own", 20); grows("its own screen doesn't reach the TV"); print("    ", state()["displays"])
     ask("/do/tvextend", {"on": False}); until(lambda: not extra(), "its screen stays when it isn't used"); grows("the TV doesn't go back to this screen"); assert tv_status() == "on"
+    ask("/do/tvvolume", {"value": "50"}); until(lambda: "volume: -15.0" in open("tv.log").read(), "the TV's volume doesn't change"); assert state()["tv"]["now"]["volume"] == 50
     ask("/do/tvextend", {"on": True}); until(extra, "its screen doesn't come back"); ask("/do/tvstop", {}); until(lambda: not extra(), "its screen stays after stopping")
     show(); until(extra, "its screen isn't there from the start")
     subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*--airplay*' | Where-Object Name -eq 'Ferry.exe' | ForEach-Object { Stop-Process -Force $_.ProcessId }"])

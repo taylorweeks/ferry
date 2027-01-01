@@ -35,12 +35,14 @@ func tvFile() string { return filepath.Join(dataDir(), "tvs.json") }
 type tvOrder struct {
 	Code   *string `json:"code,omitempty"`
 	Screen *string `json:"screen,omitempty"`
+	Volume *int    `json:"volume,omitempty"`
 }
 
 type tvEvent struct {
 	Event string         `json:"event"` // name, pin, password, on, error
 	Name  string         `json:"name,omitempty"`
 	Sound bool           `json:"sound,omitempty"`
+	Level int            `json:"level,omitempty"`
 	Why   airplay.Reason `json:"why,omitempty"`
 }
 
@@ -49,6 +51,7 @@ type tvStatus struct {
 	Status  string     `json:"status"` // "", connecting, pin, password, on, error
 	TV      airplay.TV `json:"tv"`
 	Sound   bool       `json:"sound"`
+	Volume  int        `json:"volume"` // of the TV, 0 to 100
 	Error   string     `json:"error,omitempty"`
 	Again   bool       `json:"again,omitempty"`   // offer to pair again
 	Dropped bool       `json:"dropped,omitempty"` // it was working before
@@ -191,6 +194,11 @@ func (a *App) startTV(id, address string, again bool) error {
 			log.Print("airplay: ", err)
 		}
 		dropScreen() // in case it couldn't do that itself
+		a.mu.Lock()
+		if run == a.tv.run { // nobody is there to talk to any more
+			a.tv.in, a.tv.proc = nil, nil
+		}
+		a.mu.Unlock()
 		if noPicture || c.TVCard && err != nil {
 			a.withoutCard(run, t, again)
 		} else {
@@ -238,7 +246,7 @@ func (a *App) tvEvent(run int, e tvEvent) {
 	case "pin", "password":
 		n.Status = e.Event
 	case "on":
-		n.Status, n.Sound = "on", e.Sound
+		n.Status, n.Sound, n.Volume = "on", e.Sound, e.Level
 	case "error":
 		n.Status, n.Error, n.Again, n.Dropped = "error", tvErrors[e.Why], e.Why == airplay.ErrIdentity, e.Why == airplay.ErrLost
 	case "ended":
@@ -310,6 +318,18 @@ func (a *App) setScreens(change func(*Config)) error {
 	return json.NewEncoder(a.tv.in).Encode(tvOrder{Screen: &screen})
 }
 
+// setVolume changes how loud the TV is, from 0 to 100.
+func (a *App) setVolume(volume int) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tv.in == nil || a.tv.now.Status != "on" || volume < 0 || volume > 100 {
+		return errors.New("Nothing is on the TV.")
+	}
+	a.tv.now.Volume = volume
+	a.changedLocked()
+	return json.NewEncoder(a.tv.in).Encode(tvOrder{Volume: &volume})
+}
+
 func (a *App) removeExtraDriver() error {
 	a.tvTurn.Lock()
 	defer a.tvTurn.Unlock()
@@ -371,6 +391,15 @@ func dropScreen() {
 	}
 }
 
+// latest puts v in a channel with room for one, in place of what wasn't used.
+func latest[T any](c chan T, v T) {
+	select {
+	case <-c:
+	default:
+	}
+	c <- v
+}
+
 // tvMain is the second copy of Ferry. It ends when its input closes, which
 // also happens if the main copy goes away.
 func tvMain() {
@@ -385,7 +414,7 @@ func tvMain() {
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	answers, chosen := make(chan string), make(chan string, 1)
+	answers, chosen, volumes := make(chan string), make(chan string, 1), make(chan int, 1)
 	go func() {
 		defer cancel()
 		for {
@@ -395,11 +424,10 @@ func tvMain() {
 				return
 			}
 			if order.Screen != nil {
-				select { // only the latest choice matters
-				case <-chosen:
-				default:
-				}
-				chosen <- *order.Screen
+				latest(chosen, *order.Screen)
+			}
+			if order.Volume != nil {
+				latest(volumes, *order.Volume)
 			}
 			if order.Code != nil {
 				select {
@@ -430,9 +458,13 @@ func tvMain() {
 		return screen, nil
 	}
 	defer dropScreen()
-	err = sendToTV(ctx, opt, ask, pick, chosen, func(name string) { tell(tvEvent{Event: "name", Name: name}) }, func(sound bool) {
-		keepAwake()
-		tell(tvEvent{Event: "on", Sound: sound})
+	err = sendToTV(ctx, opt, airplay.Person{
+		Ask: ask, Pick: pick, Screens: chosen, Volumes: volumes,
+		Connected: func(name string) { tell(tvEvent{Event: "name", Name: name}) },
+		Started: func(sound bool, volume int) {
+			keepAwake()
+			tell(tvEvent{Event: "on", Sound: sound, Level: volume})
+		},
 	})
 	if err != nil && ctx.Err() == nil {
 		log.Print(err)

@@ -97,6 +97,18 @@ func TestOrders(t *testing.T) {
 	}
 }
 
+// After the second copy has ended, choices are kept for the next time.
+func TestChoiceWithoutTV(t *testing.T) {
+	a := testApp(t)
+	a.tv.now = tvStatus{Status: "error"}
+	if err := a.setScreens(func(c *Config) { c.TVExtend = true }); err != nil || a.config().forTV() != ownScreen {
+		t.Error(err, a.config().forTV())
+	}
+	if a.setVolume(50) == nil {
+		t.Error("changed the volume of nothing")
+	}
+}
+
 // Waiting requests must wake for news, and a slow phone must not block others.
 func TestWait(t *testing.T) {
 	a := testApp(t)

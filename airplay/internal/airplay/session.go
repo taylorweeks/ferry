@@ -61,6 +61,8 @@ type MirrorSession struct {
 	lastStamp    uint64
 	firstPicture chan struct{} // closed once a picture is on its way
 
+	level levels
+
 	events net.Conn
 	ports  []net.PacketConn // time, sound control and sound
 	audio  *audioStream
@@ -304,6 +306,7 @@ func (c *AirPlayClient) setupMirror(ctx context.Context, sound, ptp bool, prepar
 			volume = parseVolume(body)
 		}
 		volume, tell = c.info.startVolume(volume)
+		s.level.start(volume)
 	}
 	if err := s.start(); err != nil {
 		return nil, err
